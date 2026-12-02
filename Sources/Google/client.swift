@@ -14,6 +14,9 @@ public extension Google {
         /// Safe to send again after a rate limit or outage. Reads are;
         /// writes are not unless the product says so.
         public let idempotent: Bool
+        /// Extra headers a product needs, such as Ads' `login-customer-id`.
+        /// Authorization, Accept and User-Agent are always the client's own.
+        public var headers: [String: String] = [:]
 
         public init(
             _ method: HTTPMethod,
@@ -111,12 +114,17 @@ public extension Google {
             }
         }
 
+        static let reservedHeaders: Set<String> = ["authorization", "accept", "user-agent", "content-type"]
+
         private func urlRequest(_ request: Request, token: AccessToken) -> URLRequest {
             var urlRequest = URLRequest(url: request.url)
             urlRequest.httpMethod = request.method.rawValue
             urlRequest.setValue("Bearer \(token.value.raw)", forHTTPHeaderField: "Authorization")
             urlRequest.setValue("application/json", forHTTPHeaderField: "Accept")
             urlRequest.setValue(Google.userAgent, forHTTPHeaderField: "User-Agent")
+            for (name, value) in request.headers where !Self.reservedHeaders.contains(name.lowercased()) {
+                urlRequest.setValue(value, forHTTPHeaderField: name)
+            }
             if let body = request.body {
                 urlRequest.httpBody = body
                 urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -128,7 +136,11 @@ public extension Google {
         /// `error.details[].reason`) to a failure.
         @_spi(Testing) public static func failure(from data: Data, status: Int, retryAfter: Int?) -> Failure {
             let error = (try? JSONDecoder().decode(Envelope.self, from: data))?.error
-            let reason = error?.details?.lazy.compactMap(\.reason).first
+            // Google Ads puts its own code and message in details[].errors[].
+            let adsReason = error?.details?.lazy.compactMap { $0.errors?.first }.first.map { ads in
+                [ads.errorCode?.values.first, ads.message.map { String($0.prefix(300)) }].compactMap { $0 }.joined(separator: ": ")
+            }
+            let reason = error?.details?.lazy.compactMap(\.reason).first ?? adsReason
             let message = error?.message.map { String($0.prefix(300)) }
             if reason == "ACCESS_TOKEN_SCOPE_INSUFFICIENT" {
                 return .insufficientScope(missing: [])
@@ -155,7 +167,13 @@ public extension Google {
         private struct Envelope: Decodable {
             struct Body: Decodable {
                 struct Detail: Decodable {
+                    struct AdsError: Decodable {
+                        let errorCode: [String: String]?
+                        let message: String?
+                    }
+
                     let reason: String?
+                    let errors: [AdsError]?
                 }
 
                 let status: String?

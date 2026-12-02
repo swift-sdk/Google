@@ -2,77 +2,17 @@ import Foundation
 import Google
 import HTTP
 
-public extension GoogleTagManager {
-    /// Any JSON value. Tags and triggers are read and written back whole, so
-    /// fields this SDK does not model survive an edit.
-    indirect enum JSON: Sendable, Hashable, Codable {
-        case null
-        case bool(Bool)
-        case number(Double)
-        case string(String)
-        case array([JSON])
-        case object([String: JSON])
-
-        public init(from decoder: any Decoder) throws {
-            let container = try decoder.singleValueContainer()
-            if container.decodeNil() {
-                self = .null
-            } else if let value = try? container.decode(Bool.self) {
-                self = .bool(value)
-            } else if let value = try? container.decode(Double.self) {
-                self = .number(value)
-            } else if let value = try? container.decode(String.self) {
-                self = .string(value)
-            } else if let value = try? container.decode([JSON].self) {
-                self = .array(value)
-            } else {
-                self = .object(try container.decode([String: JSON].self))
-            }
-        }
-
-        public func encode(to encoder: any Encoder) throws {
-            var container = encoder.singleValueContainer()
-            switch self {
-            case .null: try container.encodeNil()
-            case .bool(let value): try container.encode(value)
-            case .number(let value): try container.encode(value)
-            case .string(let value): try container.encode(value)
-            case .array(let value): try container.encode(value)
-            case .object(let value): try container.encode(value)
-            }
-        }
-
-        public subscript(key: String) -> JSON? {
-            get {
-                if case .object(let object) = self { return object[key] }
-                return nil
-            }
-            set {
-                guard case .object(var object) = self else { return }
-                object[key] = newValue
-                self = .object(object)
-            }
-        }
-
-        public var string: String? {
-            if case .string(let value) = self { return value }
-            return nil
-        }
-
-        public var array: [JSON]? {
-            if case .array(let value) = self { return value }
-            return nil
-        }
-
+public extension Google.JSON {
         /// A template parameter: `{"type": "template", "key": key, "value": value}`.
-        public static func parameter(_ key: String, _ value: String, type: String = "template") -> JSON {
+        static func parameter(_ key: String, _ value: String, type: String = "template") -> Google.JSON {
             .object(["type": .string(type), "key": .string(key), "value": .string(value)])
         }
-    }
+}
 
+public extension GoogleTagManager {
     /// A trigger condition as the API writes it.
-    static func condition(_ type: String, _ left: String, _ right: String, negate: Bool = false) -> JSON {
-        var parameters: [JSON] = [.parameter("arg0", left), .parameter("arg1", right)]
+    static func condition(_ type: String, _ left: String, _ right: String, negate: Bool = false) -> Google.JSON {
+        var parameters: [Google.JSON] = [.parameter("arg0", left), .parameter("arg1", right)]
         if negate {
             parameters.append(.parameter("negate", "true", type: "boolean"))
         }
@@ -91,21 +31,21 @@ public extension GoogleTagManager.Client {
         return path
     }
 
-    func workspaceTags(_ workspace: String) async throws -> [GoogleTagManager.JSON] {
+    func workspaceTags(_ workspace: String) async throws -> [Google.JSON] {
         try await read("/\(workspace)/tags")["tag"]?.array ?? []
     }
 
-    func workspaceTriggers(_ workspace: String) async throws -> [GoogleTagManager.JSON] {
+    func workspaceTriggers(_ workspace: String) async throws -> [Google.JSON] {
         try await read("/\(workspace)/triggers")["trigger"]?.array ?? []
     }
 
     @discardableResult
-    func createTrigger(_ trigger: GoogleTagManager.JSON, in workspace: String) async throws -> GoogleTagManager.JSON {
+    func createTrigger(_ trigger: Google.JSON, in workspace: String) async throws -> Google.JSON {
         try await write(.post, "/\(workspace)/triggers", body: trigger)
     }
 
     @discardableResult
-    func updateTag(_ tag: GoogleTagManager.JSON) async throws -> GoogleTagManager.JSON {
+    func updateTag(_ tag: Google.JSON) async throws -> Google.JSON {
         guard let path = tag["path"]?.string, Self.isPath(path) else {
             throw Google.Failure.invalidResponse
         }
@@ -148,10 +88,10 @@ public extension GoogleTagManager.Client {
         _ = try await write(.post, "/\(versionPath):publish", body: nil, scopes: [.tagManagerPublish])
     }
 
-    private func read(_ path: String) async throws -> GoogleTagManager.JSON {
+    private func read(_ path: String) async throws -> Google.JSON {
         try await google.send(
             Google.Request(.get, base: Self.base, path: path, scopes: [.tagManagerEditContainers]),
-            as: GoogleTagManager.JSON.self
+            as: Google.JSON.self
         )
     }
 
@@ -159,9 +99,9 @@ public extension GoogleTagManager.Client {
         _ method: HTTPMethod,
         _ path: String,
         query: [URLQueryItem] = [],
-        body: GoogleTagManager.JSON?,
+        body: Google.JSON?,
         scopes: Set<Google.Scope>? = nil
-    ) async throws -> GoogleTagManager.JSON {
+    ) async throws -> Google.JSON {
         let needed = scopes ?? (path.hasSuffix(":create_version") ? [.tagManagerEditVersions] : [.tagManagerEditContainers])
         let data = try await google.send(
             Google.Request(
@@ -176,7 +116,7 @@ public extension GoogleTagManager.Client {
         if data.isEmpty {
             return .object([:])
         }
-        return try JSONDecoder().decode(GoogleTagManager.JSON.self, from: data)
+        return try JSONDecoder().decode(Google.JSON.self, from: data)
     }
 
     static func isPath(_ path: String) -> Bool {

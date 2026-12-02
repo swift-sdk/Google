@@ -16,6 +16,8 @@ let package = Package(
         .library(name: "GoogleAnalytics", targets: ["GoogleAnalytics"]),
         // Tag Manager: containers and their published versions (read-only)
         .library(name: "GoogleTagManager", targets: ["GoogleTagManager"]),
+        // Google Ads: customers, manager links, GAQL reporting
+        .library(name: "GoogleAds", targets: ["GoogleAds"]),
         .executable(name: "google", targets: ["GoogleCLI"]),
     ],
     dependencies: [
@@ -71,6 +73,14 @@ let package = Package(
             ],
             path: "Sources/GoogleTagManager"
         ),
+        .target(
+            name: "GoogleAds",
+            dependencies: [
+                "Google",
+                .product(name: "Primitives", package: "Primitives"),
+            ],
+            path: "Sources/GoogleAds"
+        ),
         .executableTarget(
             name: "GoogleCLI",
             dependencies: [
@@ -79,6 +89,7 @@ let package = Package(
                 "GoogleBusinessProfile",
                 "GoogleAnalytics",
                 "GoogleTagManager",
+                "GoogleAds",
                 .product(name: "Arguments", package: "Arguments"),
                 .product(name: "Milieu", package: "Milieu"),
                 .product(name: "Readers", package: "Readers"),

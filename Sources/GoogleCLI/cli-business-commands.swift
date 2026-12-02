@@ -84,9 +84,10 @@ enum BusinessReviewsSnapshotCommand: RunnableArgumentCommand {
 
     static func components() throws -> [CommandComponentLowerable] {
         [
-            about("Fetch every review of a location into <out>/reviews.json (schema google.gbp.reviews/1) and reviewer photos into <out>/photos/. Writes nothing when Google's total does not match what was fetched; reviews.json is rewritten only when it changed, and photos already present are not fetched again."),
+            about("Fetch every review of a location into <out>/reviews.json (schema google.gbp.reviews/1) and reviewer photos into <out>/photos/. Writes nothing when Google's total does not match what was fetched; reviews.json is rewritten only when it changed, and photos already present are not fetched again. Prints which reviews are new, updated or removed."),
             opt("out", as: String.self, arity: .required, help: "The snapshot directory."),
             opt("location", as: String.self, help: "accounts/{id}/locations/{id}; the profile's .business.location when absent."),
+            flag("dry-run", negation: .none, help: "Fetch from Google and report what would change; write and download nothing."),
         ] + CLIOptions.profile()
     }
 
@@ -101,6 +102,7 @@ enum BusinessReviewsSnapshotCommand: RunnableArgumentCommand {
             throw CLIFailure.noLocation(profile.name)
         }
         let out = URL(fileURLWithPath: (try invocation.require("out", as: String.self) as NSString).expandingTildeInPath, isDirectory: true)
+        let dryRun = try invocation.flag("dry-run")
 
         let listing = try await businessClient(profile).reviews(of: location)
         guard listing.isComplete else {
@@ -108,21 +110,31 @@ enum BusinessReviewsSnapshotCommand: RunnableArgumentCommand {
         }
 
         let photos = try await PhotoStore(directory: out.appendingPathComponent("photos", isDirectory: true))
-            .ensure(listing.reviews.compactMap(\.reviewer.photoURL))
+            .ensure(listing.reviews.compactMap(\.reviewer.photoURL), dryRun: dryRun)
         let snapshot = GoogleBusinessProfile.ReviewSnapshot(listing, photos: photos.files)
         let data = try snapshot.encoded()
 
         let file = out.appendingPathComponent("reviews.json")
         let existing = FileSystem.default.exists(file) ? try DataFileReader(file).read().data : nil
-        let changed = existing != data
-        if changed {
+        let previous = existing.flatMap { try? JSONDecoder().decode(GoogleBusinessProfile.ReviewSnapshot.self, from: $0) }
+        let changes = ReviewChanges(from: previous, to: snapshot)
+        // In a dry run, photos not downloaded yet are missing from `data`;
+        // they would be present after a real run.
+        let changed = existing == nil || !changes.isEmpty || photos.missing > 0 || existing != data
+        if changed, !dryRun {
             try FileWriter(file).write(data, options: .overwriteWithoutBackup)
         }
 
         let average = snapshot.averageRating.map { String(format: "%.2f", $0) } ?? "-"
         print("reviews   \(snapshot.reviews.count) (Google total \(snapshot.totalReviewCount ?? 0), average \(average))")
-        print("photos    \(photos.files.count) present, \(photos.fetched) fetched, \(photos.failed) failed")
-        print("snapshot  \(changed ? "written" : "unchanged"): \(file.path)")
+        print("changes   \(changes.added) new, \(changes.updated) updated, \(changes.removed) removed")
+        if dryRun {
+            print("photos    \(photos.files.count) present, \(photos.missing) to fetch")
+            print("snapshot  \(changed ? "would be written" : "unchanged") (dry run, nothing written): \(file.path)")
+        } else {
+            print("photos    \(photos.files.count) present, \(photos.fetched) fetched, \(photos.failed) failed")
+            print("snapshot  \(changed ? "written" : "unchanged"): \(file.path)")
+        }
         if photos.failed > 0 {
             print("warning   \(photos.failed) photo(s) could not be fetched; those reviews have no photo until the next run.")
         }
@@ -136,12 +148,14 @@ struct PhotoStore {
         var files: [URL: String] = [:]
         var fetched = 0
         var failed = 0
+        /// Not present and not fetched (dry run).
+        var missing = 0
     }
 
     let directory: URL
     var transport: Google.Transport = .live
 
-    func ensure(_ urls: [URL]) async throws -> Result {
+    func ensure(_ urls: [URL], dryRun: Bool = false) async throws -> Result {
         var present: [String: String] = [:]
         if FileSystem.default.exists(directory) {
             for entry in try FileSystem.default.directory.entries(directory) where entry.kind != .directory {
@@ -155,6 +169,10 @@ struct PhotoStore {
             let stem = GoogleBusinessProfile.ReviewSnapshot.photoStem(url)
             if let name = present[stem] {
                 result.files[url] = name
+                continue
+            }
+            if dryRun {
+                result.missing += 1
                 continue
             }
             guard let (data, contentType) = await fetch(url) else {
@@ -188,5 +206,34 @@ struct PhotoStore {
             }
         }
         return nil
+    }
+}
+
+/// Reviews added, changed or gone between two snapshots, by review name.
+/// A photo name alone is not a change to the review.
+struct ReviewChanges {
+    var added = 0
+    var updated = 0
+    var removed = 0
+
+    var isEmpty: Bool {
+        added == 0 && updated == 0 && removed == 0
+    }
+
+    init(from previous: GoogleBusinessProfile.ReviewSnapshot?, to current: GoogleBusinessProfile.ReviewSnapshot) {
+        let before = Dictionary((previous?.reviews ?? []).map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+        let names = Set(current.reviews.map(\.name))
+        for entry in current.reviews {
+            guard let old = before[entry.name] else {
+                added += 1
+                continue
+            }
+            if old.rating != entry.rating || old.comment != entry.comment || old.updateTime != entry.updateTime
+                || old.reply != entry.reply || old.reviewer.displayName != entry.reviewer.displayName
+                || old.reviewer.photoUrl != entry.reviewer.photoUrl {
+                updated += 1
+            }
+        }
+        removed = before.keys.filter { !names.contains($0) }.count
     }
 }

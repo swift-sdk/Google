@@ -12,6 +12,7 @@ enum CLIFailure: Error, LocalizedError {
     case noUser(String)
     case noLocation(String)
     case noProperty(String)
+    case partiallyApplied(Int)
     case incompleteReviews(fetched: Int, total: Int)
     case unknownScope(String)
     case invalidExternalID(String)
@@ -25,6 +26,8 @@ enum CLIFailure: Error, LocalizedError {
             return "No Google profile '\(name)'. Configured: \(known.isEmpty ? "none" : known.joined(separator: ", "))."
         case .noLocation(let profile):
             return "No location for profile '\(profile)'. Pass --location, or set .business = .{ .location = \"accounts/…/locations/…\" } on the profile (`google gbp locations` lists them)."
+        case .partiallyApplied(let count):
+            return "\(count) change(s) were refused by Google; the others were applied."
         case .noProperty(let profile):
             return "No GA4 property for profile '\(profile)'. Pass --property, or set .analytics = .{ .property = \"<id>\" } on the profile (`google ga4 properties` lists them)."
         case .incompleteReviews(let fetched, let total):

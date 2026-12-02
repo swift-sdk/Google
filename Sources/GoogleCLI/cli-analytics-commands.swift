@@ -207,12 +207,32 @@ enum AnalyticsKeyEventsSetCommand: RunnableArgumentCommand {
             print(plan.isEmpty ? "nothing to change." : "plan only; run again with --apply to change GA4.")
             return
         }
+        // Each change on its own: one GA4 refuses does not stop the others.
+        var marked = 0
+        var unmarked = 0
+        var refused: [String] = []
         for name in plan.mark {
-            try await admin.markKeyEvent(name, on: property)
+            do {
+                try await admin.markKeyEvent(name, on: property)
+                marked += 1
+            } catch {
+                refused.append("mark \(name): \(error.localizedDescription)")
+            }
         }
         for event in plan.unmark {
-            try await admin.unmarkKeyEvent(event)
+            do {
+                try await admin.unmarkKeyEvent(event)
+                unmarked += 1
+            } catch {
+                refused.append("unmark \(event.eventName): \(error.localizedDescription)")
+            }
         }
-        print(plan.isEmpty ? "nothing to change." : "applied: \(plan.mark.count) marked, \(plan.unmark.count) unmarked.")
+        for line in refused {
+            print("refused   \(line)")
+        }
+        print(plan.isEmpty ? "nothing to change." : "applied: \(marked) marked, \(unmarked) unmarked, \(refused.count) refused.")
+        if !refused.isEmpty {
+            throw CLIFailure.partiallyApplied(refused.count)
+        }
     }
 }

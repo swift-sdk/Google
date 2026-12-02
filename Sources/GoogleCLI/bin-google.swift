@@ -17,6 +17,7 @@ enum GoogleCommand: ArgumentCommand {
             RevokeCommand.self,
             ContactsCommand.self,
             BusinessCommand.self,
+            AnalyticsCommand.self,
         ]
     }
 

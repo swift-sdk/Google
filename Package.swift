@@ -12,6 +12,8 @@ let package = Package(
         .library(name: "GoogleContacts", targets: ["GoogleContacts"]),
         // Business Profile: accounts, locations, reviews and review snapshots
         .library(name: "GoogleBusinessProfile", targets: ["GoogleBusinessProfile"]),
+        // GA4: Admin (accounts, properties); Data API reports next
+        .library(name: "GoogleAnalytics", targets: ["GoogleAnalytics"]),
         .executable(name: "google", targets: ["GoogleCLI"]),
     ],
     dependencies: [
@@ -51,12 +53,21 @@ let package = Package(
             ],
             path: "Sources/GoogleBusinessProfile"
         ),
+        .target(
+            name: "GoogleAnalytics",
+            dependencies: [
+                "Google",
+                .product(name: "Primitives", package: "Primitives"),
+            ],
+            path: "Sources/GoogleAnalytics"
+        ),
         .executableTarget(
             name: "GoogleCLI",
             dependencies: [
                 "Google",
                 "GoogleContacts",
                 "GoogleBusinessProfile",
+                "GoogleAnalytics",
                 .product(name: "Arguments", package: "Arguments"),
                 .product(name: "Milieu", package: "Milieu"),
                 .product(name: "Readers", package: "Readers"),

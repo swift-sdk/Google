@@ -1,6 +1,7 @@
 import Arguments
 import Foundation
 import Google
+import GoogleAnalytics
 import GoogleBusinessProfile
 import Milieu
 import Readers
@@ -10,6 +11,7 @@ enum CLIFailure: Error, LocalizedError {
     case unknownProfile(String, known: [String])
     case noUser(String)
     case noLocation(String)
+    case noProperty(String)
     case incompleteReviews(fetched: Int, total: Int)
     case unknownScope(String)
     case invalidExternalID(String)
@@ -23,6 +25,8 @@ enum CLIFailure: Error, LocalizedError {
             return "No Google profile '\(name)'. Configured: \(known.isEmpty ? "none" : known.joined(separator: ", "))."
         case .noLocation(let profile):
             return "No location for profile '\(profile)'. Pass --location, or set .business = .{ .location = \"accounts/…/locations/…\" } on the profile (`google gbp locations` lists them)."
+        case .noProperty(let profile):
+            return "No GA4 property for profile '\(profile)'. Pass --property, or set .analytics = .{ .property = \"<id>\" } on the profile (`google ga4 properties` lists them)."
         case .incompleteReviews(let fetched, let total):
             return "Fetched \(fetched) reviews but Google reports \(total); nothing was written."
         case .noUser(let profile):
@@ -61,6 +65,8 @@ struct Profile: Sendable {
     let credentialsFile: URL?
     /// The profile's Business Profile location, from its configuration.
     let businessLocation: GoogleBusinessProfile.LocationName?
+    /// The profile's GA4 property, from its configuration.
+    let analyticsProperty: GoogleAnalytics.PropertyName?
     private let configured: Google.OAuthClient?
     private let keychain = KeychainCredentialProvider(service: Profile.keychainService)
 
@@ -74,6 +80,7 @@ struct Profile: Sendable {
             name = requested ?? "file"
             configured = nil
             businessLocation = nil
+            analyticsProperty = nil
             return
         }
         let configuration = try GoogleConfiguration.load()
@@ -92,6 +99,7 @@ struct Profile: Sendable {
         name = profile.name
         configured = profile.client
         businessLocation = profile.businessLocation
+        analyticsProperty = profile.analyticsProperty
     }
 
     private var userReference: CredentialReference { .init("\(name).user") }

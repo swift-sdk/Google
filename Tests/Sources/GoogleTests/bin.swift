@@ -97,5 +97,8 @@ enum GoogleTestSuite {
         Test("analytics-account-summaries") {
             try await AnalyticsTests.accountSummaries()
         }
+        Test("analytics-report-pages") {
+            try await AnalyticsTests.reportPages()
+        }
     }
 }

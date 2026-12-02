@@ -40,4 +40,56 @@ enum AnalyticsTests {
         try Expect.equal(accounts[0].properties.first?.kind, "ordinary", "Kind without prefix")
         try Expect.true(accounts[1].properties.isEmpty, "Account without properties")
     }
+
+    /// A report over two pages: the body carries the request, offsets advance,
+    /// and every row arrives.
+    static func reportPages() async throws {
+        let bodies = BodyLog()
+        let server = FixtureServer { request, _ in
+            switch request.url?.path {
+            case Fixtures.tokenPath:
+                return (200, Fixtures.token(scope: readonly), [:])
+            case "/v1beta/properties/111:runReport":
+                let body = Fixtures.body(request)
+                await bodies.append(body)
+                let header = #""dimensionHeaders":[{"name":"date"}],"metricHeaders":[{"name":"sessions","type":"TYPE_INTEGER"}],"rowCount":3"#
+                if body.contains(#""offset":"0""#) {
+                    return (200, "{\(header),\"rows\":[{\"dimensionValues\":[{\"value\":\"20261101\"}],\"metricValues\":[{\"value\":\"5\"}]},{\"dimensionValues\":[{\"value\":\"20261102\"}],\"metricValues\":[{\"value\":\"7\"}]}]}", [:])
+                }
+                return (200, "{\(header),\"rows\":[{\"dimensionValues\":[{\"value\":\"20261103\"}],\"metricValues\":[{\"value\":\"2\"}]}]}", [:])
+            default:
+                return (404, #"{"error":{"status":"NOT_FOUND"}}"#, [:])
+            }
+        }
+        let google = Google.Client(
+            authorizer: try Google.Authorizer(user: Fixtures.user(scopes: [readonly]), oauth: Google.OAuth(transport: server.transport)),
+            transport: server.transport,
+            sleep: { _ in }
+        )
+        let request = GoogleAnalytics.ReportRequest(
+            dimensions: [try .init("date")],
+            metrics: [try .init("sessions")],
+            orderBy: try .init("date")
+        )
+        let report = try await GoogleAnalytics.Data(google).report(request, property: try .init(id: "111"))
+
+        try Expect.equal(report.rows.map(\.dimensions), [["20261101"], ["20261102"], ["20261103"]], "All pages")
+        try Expect.equal(report.rows.map(\.metrics), [["5"], ["7"], ["2"]], "Metric values")
+        try Expect.equal(report.dimensions, ["date"], "Headers")
+        let sent = await bodies.all
+        try Expect.equal(sent.count, 2, "Two pages")
+        try Expect.true(sent[0].contains(#""startDate":"28daysAgo""#) && sent[0].contains(#""endDate":"yesterday""#), "Default range")
+        try Expect.true(sent[0].contains(#""dimensionName":"date""#), "Order by dimension")
+        try Expect.true(sent[1].contains(#""offset":"2""#), "Second page offset")
+        try Expect.throwsError("Bad date") { _ = try GoogleAnalytics.ReportDate("last week") }
+        try Expect.throwsError("Bad field") { _ = try GoogleAnalytics.FieldName("sessions; drop") }
+    }
+}
+
+actor BodyLog {
+    private(set) var all: [String] = []
+
+    func append(_ body: String) {
+        all.append(body)
+    }
 }

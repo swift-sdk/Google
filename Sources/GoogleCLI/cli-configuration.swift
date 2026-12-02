@@ -1,6 +1,7 @@
 import Foundation
 import Frame
 import Google
+import GoogleAnalytics
 import GoogleBusinessProfile
 import IO
 import Readers
@@ -17,6 +18,7 @@ enum GoogleFrame {
         .decodable(Setting.self, named: "Setting"),
         .decodable(Client.self, named: "Client"),
         .decodable(Business.self, named: "Business"),
+        .decodable(Analytics.self, named: "Analytics"),
         .decodable(Profile.self, named: "Profile"),
     ])
 
@@ -59,9 +61,15 @@ enum GoogleFrame {
         let location: String?
     }
 
+    /// GA4 settings: the property `ga4 report` reads.
+    struct Analytics: Sendable, Hashable, Decodable {
+        let property: String?
+    }
+
     struct Profile: Sendable, Hashable, Decodable {
         let client: Client
         let business: Business?
+        let analytics: Analytics?
         let about: String?
     }
 }
@@ -79,6 +87,7 @@ struct GoogleConfiguration: Sendable {
         let name: String
         let client: Google.OAuthClient
         let businessLocation: GoogleBusinessProfile.LocationName?
+        let analyticsProperty: GoogleAnalytics.PropertyName?
         let about: String?
         let file: URL
     }
@@ -183,7 +192,21 @@ struct GoogleConfiguration: Sendable {
                 }
                 businessLocation = parsed
             }
-            return Profile(name: name, client: client, businessLocation: businessLocation, about: spec.about, file: file)
+            var analyticsProperty: GoogleAnalytics.PropertyName?
+            if let property = spec.analytics?.property {
+                guard let parsed = try? GoogleAnalytics.PropertyName(id: property) else {
+                    throw Failure.invalid(file: file.path, message: "Profile '\(name)': analytics.property must be a GA4 property id (digits) or properties/{id}, got \(property).")
+                }
+                analyticsProperty = parsed
+            }
+            return Profile(
+                name: name,
+                client: client,
+                businessLocation: businessLocation,
+                analyticsProperty: analyticsProperty,
+                about: spec.about,
+                file: file
+            )
         }
     }
 

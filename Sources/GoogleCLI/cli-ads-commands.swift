@@ -8,7 +8,7 @@ enum AdsCommand: ArgumentCommand {
     static let name = "ads"
 
     static var children: [ArgumentCommandType] {
-        [AdsCustomersCommand.self, AdsLinkCommand.self, AdsQueryCommand.self, AdsConversionActionCommand.self, AdsCampaignCommand.self, AdsNegativeKeywordsCommand.self, AdsKeywordCommand.self, AdsNetworkCommand.self, AdsAssetsCommand.self, AdsResponsiveSearchAdCommand.self, AdsAdGroupCommand.self, AdsAdGroupKeywordsCommand.self, AdsAdCommand.self]
+        [AdsCustomersCommand.self, AdsLinkCommand.self, AdsQueryCommand.self, AdsConversionActionCommand.self, AdsCampaignCommand.self, AdsNegativeKeywordsCommand.self, AdsKeywordCommand.self, AdsNetworkCommand.self, AdsAIMaxCommand.self, AdsAssetsCommand.self, AdsResponsiveSearchAdCommand.self, AdsAdGroupCommand.self, AdsAdGroupKeywordsCommand.self, AdsAdCommand.self]
     }
 
     static func components() throws -> [CommandComponentLowerable] {
@@ -428,6 +428,72 @@ enum AdsNetworkCommand: RunnableArgumentCommand {
 }
 
 /// Callouts, a structured snippet, a call asset and sitelinks for a campaign.
+enum AdsAIMaxCommand: RunnableArgumentCommand {
+    static let name = "ai-max"
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("Show a search campaign's AI Max and automatic text settings; --off switches AI Max, text customization and final URL expansion off together. Prints the plan; --apply changes it."),
+            arg("campaign", as: String.self, help: "The campaign's name."),
+            opt("customer", as: String.self, arity: .required, help: "The account, e.g. 123-456-7890."),
+            flag("off", negation: .none, help: "Switch AI Max off."),
+            flag("apply", negation: .none, help: "Make the change."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let customer = try GoogleAds.CustomerID(try invocation.require("customer", as: String.self))
+        let name = try invocation.require("campaign", as: String.self)
+        let ads = try await adsClient(invocation)
+        let rows = try await ads.search(
+            "SELECT campaign.resource_name, campaign.ai_max_setting.enable_ai_max, campaign.asset_automation_settings FROM campaign WHERE campaign.name = '\(gaqlString(name))' AND campaign.status != REMOVED",
+            in: customer
+        )
+        guard rows.count == 1, let campaign = rows.first?["campaign"], let resource = campaign["resourceName"]?.string else {
+            print(rows.isEmpty ? "No campaign named '\(name)'." : "\(rows.count) campaigns are named '\(name)'.")
+            return
+        }
+        let enabled = campaign["aiMaxSetting"]?["enableAiMax"]?.bool ?? false
+        let current = campaign["assetAutomationSettings"]?.array ?? []
+        print("ai max    \(enabled ? "on" : "off")")
+        for setting in current {
+            print("automatic \(setting["assetAutomationType"]?.string ?? "?"): \(setting["assetAutomationStatus"]?.string ?? "?")")
+        }
+        guard try invocation.flag("off") else { return }
+
+        // Google refuses AI Max off while either of these is opted in, so they go in one update.
+        let dependent = ["FINAL_URL_EXPANSION_TEXT_ASSET_AUTOMATION", "TEXT_ASSET_AUTOMATION"]
+        func isDependent(_ setting: Google.JSON) -> Bool {
+            setting["assetAutomationType"]?.string.map(dependent.contains) ?? false
+        }
+        let optedIn = current.contains { isDependent($0) && $0["assetAutomationStatus"]?.string == "OPTED_IN" }
+        guard enabled || optedIn else {
+            print("nothing to change.")
+            return
+        }
+        print("set       AI Max off; \(dependent.joined(separator: ", ")) opted out")
+        guard try invocation.flag("apply") else {
+            print("plan only; run again with --apply.")
+            return
+        }
+        // The list is sent whole, other automation types as they were.
+        let settings = current.filter { !isDependent($0) } + dependent.map { type in
+            Google.JSON.object(["assetAutomationType": .string(type), "assetAutomationStatus": .string("OPTED_OUT")])
+        }
+        try await ads.update(
+            "campaigns",
+            resourceName: resource,
+            fields: [
+                "aiMaxSetting": .object(["enableAiMax": .bool(false)]),
+                "assetAutomationSettings": .array(settings),
+            ],
+            mask: "aiMaxSetting.enableAiMax,assetAutomationSettings",
+            in: customer
+        )
+        print("applied.")
+    }
+}
+
 enum AdsAssetsCommand: RunnableArgumentCommand {
     static let name = "assets"
 

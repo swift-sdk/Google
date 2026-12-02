@@ -18,6 +18,7 @@ enum GoogleCommand: ArgumentCommand {
             ContactsCommand.self,
             BusinessCommand.self,
             AnalyticsCommand.self,
+            TagManagerCommand.self,
         ]
     }
 

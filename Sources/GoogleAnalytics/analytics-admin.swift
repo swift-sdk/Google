@@ -247,3 +247,93 @@ struct KeyEventsResponse: Decodable, Sendable {
     let keyEvents: [KeyEvent]?
     let nextPageToken: String?
 }
+
+public extension GoogleAnalytics {
+    /// A web data stream of a property (the `G-…` measurement id).
+    struct WebStream: Sendable, Hashable {
+        /// `properties/{p}/dataStreams/{s}`.
+        public let name: String
+        public let displayName: String
+        public let measurementID: String?
+        public let defaultURI: String?
+    }
+
+    /// What GA4 collects on its own for a web stream. Only the switches read here.
+    struct EnhancedMeasurement: Sendable, Hashable, Codable {
+        public var streamEnabled: Bool?
+        public var scrollsEnabled: Bool?
+        public var outboundClicksEnabled: Bool?
+        public var siteSearchEnabled: Bool?
+        public var videoEngagementEnabled: Bool?
+        public var fileDownloadsEnabled: Bool?
+        public var pageChangesEnabled: Bool?
+        public var formInteractionsEnabled: Bool?
+    }
+}
+
+public extension GoogleAnalytics.Admin {
+    static let alphaBase = URL(string: "https://analyticsadmin.googleapis.com/v1alpha")!
+
+    func webStreams(of property: GoogleAnalytics.PropertyName) async throws -> [GoogleAnalytics.WebStream] {
+        let response = try await send(
+            Google.Request(.get, base: Self.base, path: "/\(property.raw)/dataStreams", scopes: [.analyticsReadonly]),
+            as: DataStreamsResponse.self
+        )
+        return (response.dataStreams ?? []).compactMap { stream in
+            guard stream.type == "WEB_DATA_STREAM", let name = stream.name, Self.isStreamName(name) else { return nil }
+            return .init(
+                name: name,
+                displayName: stream.displayName ?? "",
+                measurementID: stream.webStreamData?.measurementId,
+                defaultURI: stream.webStreamData?.defaultUri
+            )
+        }
+    }
+
+    func enhancedMeasurement(of stream: GoogleAnalytics.WebStream) async throws -> GoogleAnalytics.EnhancedMeasurement {
+        guard Self.isStreamName(stream.name) else { throw Google.Failure.invalidResponse }
+        return try await send(
+            Google.Request(.get, base: Self.alphaBase, path: "/\(stream.name)/enhancedMeasurementSettings", scopes: [.analyticsReadonly]),
+            as: GoogleAnalytics.EnhancedMeasurement.self
+        )
+    }
+
+    /// Turns automatic form tracking (form_start / form_submit) on or off.
+    @discardableResult
+    func setFormInteractions(_ enabled: Bool, on stream: GoogleAnalytics.WebStream) async throws -> GoogleAnalytics.EnhancedMeasurement {
+        guard Self.isStreamName(stream.name) else { throw Google.Failure.invalidResponse }
+        return try await send(
+            Google.Request(
+                .patch,
+                base: Self.alphaBase,
+                path: "/\(stream.name)/enhancedMeasurementSettings",
+                query: [.init(name: "updateMask", value: "formInteractionsEnabled")],
+                body: try JSONEncoder().encode(["formInteractionsEnabled": enabled]),
+                scopes: [.analyticsEdit]
+            ),
+            as: GoogleAnalytics.EnhancedMeasurement.self
+        )
+    }
+
+    static func isStreamName(_ name: String) -> Bool {
+        let parts = name.split(separator: "/", omittingEmptySubsequences: false)
+        return parts.count == 4 && parts[0] == "properties" && parts[2] == "dataStreams"
+            && [parts[1], parts[3]].allSatisfy { !$0.isEmpty && $0.allSatisfy(\.isNumber) }
+    }
+}
+
+struct DataStreamsResponse: Decodable, Sendable {
+    struct Stream: Decodable, Sendable {
+        struct Web: Decodable, Sendable {
+            let measurementId: String?
+            let defaultUri: String?
+        }
+
+        let name: String?
+        let type: String?
+        let displayName: String?
+        let webStreamData: Web?
+    }
+
+    let dataStreams: [Stream]?
+}

@@ -14,6 +14,8 @@ let package = Package(
         .library(name: "GoogleBusinessProfile", targets: ["GoogleBusinessProfile"]),
         // GA4: Admin (accounts, properties); Data API reports next
         .library(name: "GoogleAnalytics", targets: ["GoogleAnalytics"]),
+        // Tag Manager: containers and their published versions (read-only)
+        .library(name: "GoogleTagManager", targets: ["GoogleTagManager"]),
         .executable(name: "google", targets: ["GoogleCLI"]),
     ],
     dependencies: [
@@ -61,6 +63,11 @@ let package = Package(
             ],
             path: "Sources/GoogleAnalytics"
         ),
+        .target(
+            name: "GoogleTagManager",
+            dependencies: ["Google"],
+            path: "Sources/GoogleTagManager"
+        ),
         .executableTarget(
             name: "GoogleCLI",
             dependencies: [
@@ -68,6 +75,7 @@ let package = Package(
                 "GoogleContacts",
                 "GoogleBusinessProfile",
                 "GoogleAnalytics",
+                "GoogleTagManager",
                 .product(name: "Arguments", package: "Arguments"),
                 .product(name: "Milieu", package: "Milieu"),
                 .product(name: "Readers", package: "Readers"),

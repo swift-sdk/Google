@@ -7,7 +7,7 @@ enum AnalyticsCommand: ArgumentCommand {
     static let name = "ga4"
 
     static var children: [ArgumentCommandType] {
-        [AnalyticsPropertiesCommand.self, AnalyticsReportCommand.self, AnalyticsKeyEventsCommand.self]
+        [AnalyticsPropertiesCommand.self, AnalyticsReportCommand.self, AnalyticsKeyEventsCommand.self, AnalyticsEnhancedMeasurementCommand.self]
     }
 
     static func components() throws -> [CommandComponentLowerable] {
@@ -233,6 +233,47 @@ enum AnalyticsKeyEventsSetCommand: RunnableArgumentCommand {
         print(plan.isEmpty ? "nothing to change." : "applied: \(marked) marked, \(unmarked) unmarked, \(refused.count) refused.")
         if !refused.isEmpty {
             throw CLIFailure.partiallyApplied(refused.count)
+        }
+    }
+}
+
+enum AnalyticsEnhancedMeasurementCommand: RunnableArgumentCommand {
+    static let name = "enhanced-measurement"
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("Show what GA4 collects on its own for each web stream of the property; with --form-interactions on|off and --apply, switch automatic form tracking (form_start/form_submit)."),
+            opt("form-interactions", as: String.self, help: "on or off."),
+            flag("apply", negation: .none, help: "Make the change. Without it, only the current settings and the intended change are printed."),
+            opt("property", as: String.self, help: "A GA4 property id; the profile's .analytics.property when absent."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let profile = try Profile(invocation)
+        let property = try analyticsProperty(invocation, profile)
+        let admin = GoogleAnalytics.Admin(profile.client(try await profile.authorizer()))
+        let wanted: Bool? = try invocation.value("form-interactions", as: String.self).map { value in
+            switch value.lowercased() {
+            case "on", "true": return true
+            case "off", "false": return false
+            default: throw CLIFailure.invalidSwitch(value)
+            }
+        }
+        let apply = try invocation.flag("apply")
+
+        for stream in try await admin.webStreams(of: property) {
+            let settings = try await admin.enhancedMeasurement(of: stream)
+            func show(_ value: Bool?) -> String { value.map { $0 ? "on" : "off" } ?? "?" }
+            print("\(stream.displayName) \(stream.measurementID ?? "") \(stream.defaultURI ?? "")")
+            print("  enhanced measurement \(show(settings.streamEnabled)): page changes \(show(settings.pageChangesEnabled)), scrolls \(show(settings.scrollsEnabled)), outbound clicks \(show(settings.outboundClicksEnabled)), site search \(show(settings.siteSearchEnabled)), video \(show(settings.videoEngagementEnabled)), downloads \(show(settings.fileDownloadsEnabled)), form interactions \(show(settings.formInteractionsEnabled))")
+            guard let wanted, settings.formInteractionsEnabled != wanted else { continue }
+            if apply {
+                let updated = try await admin.setFormInteractions(wanted, on: stream)
+                print("  form interactions now \(show(updated.formInteractionsEnabled))")
+            } else {
+                print("  would turn form interactions \(wanted ? "on" : "off"); run again with --apply")
+            }
         }
     }
 }

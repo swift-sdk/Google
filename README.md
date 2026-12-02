@@ -18,14 +18,33 @@ Product targets depend on `Google`, never on each other.
 1. In the Cloud console, create an OAuth client of type **Desktop app** and
    enable the APIs you need (People API for contacts). Put the consent screen
    in production: in testing, refresh tokens expire after 7 days.
-2. `google client import client_secret_….json --profile <name>`
-3. `google authorize --profile <name> --scopes contacts` (once, in the browser)
-4. `google status --profile <name>`
+2. Put the client id and secret in your environment and declare a profile in
+   `~/.config/google/<name>.frame`:
 
-Credentials live in the Keychain (service `google`, items `<profile>.client`
-and `<profile>.user`). On a machine without one, pass `--credentials` with an
-`authorized_user` JSON file, or build a `Google.AuthorizedUser` from any
-Milieu provider.
+   ```
+   import Google;
+
+   let example: Profile = .{
+       .client = .{
+           .id = .{ .env = "GOOGLE_CLIENT_ID_EXAMPLE" },
+           .secret = .{ .env = "GOOGLE_CLIENT_SECRET_EXAMPLE" },
+       },
+       .about = "What this account is for.",
+   };
+   ```
+
+   Every root's `.config/google/` is read (Frame's `Roots`); profile names are
+   unique across files, and the first declared is the default. The id may
+   also be written as a plain string; the secret is only ever a reference.
+3. `google authorize --profile example --scopes contacts` (once, in the browser)
+4. `google status --profile example`
+
+The grant (refresh token) lives in the Keychain, service `google`, item
+`<profile>.user`; `authorize` writes it and a rotated token is written back.
+The client always comes from the configuration, so a new secret takes effect
+without authorizing again. On a machine without a Keychain grant, pass
+`--credentials` with an `authorized_user` JSON file, or build a
+`Google.AuthorizedUser` from any Milieu provider.
 
 ## Tests
 

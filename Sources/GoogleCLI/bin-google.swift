@@ -12,7 +12,6 @@ enum GoogleCommand: ArgumentCommand {
 
     static var children: [ArgumentCommandType] {
         [
-            ClientCommand.self,
             AuthorizeCommand.self,
             StatusCommand.self,
             RevokeCommand.self,
@@ -23,7 +22,7 @@ enum GoogleCommand: ArgumentCommand {
     static func components() throws -> [CommandComponentLowerable] {
         [
             about(
-                "Google APIs for one profile. Import a Desktop OAuth client once (`client import`), authorize once in the browser (`authorize`), then every command runs without a browser. Credentials are kept in the Keychain (service `google`)."
+                "Google APIs for one profile. Profiles are declared in ~/.config/google/*.frame (in every root), with the Desktop OAuth client's id and secret by environment variable. Authorize once in the browser (`authorize`); the grant is kept in the Keychain (service `google`), and every later command runs without a browser."
             ),
         ]
     }

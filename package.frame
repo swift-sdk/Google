@@ -1,3 +1,10 @@
 import Executable;
 
-let package: Package = .{ .deploy = .{ .products = ["google"] } };
+let package: Package = .{
+    .sign = .{
+        .identity = .apple_development,
+        .identifier = "com.leviouwendijk.google",
+        .missing = .ad_hoc,
+    },
+    .deploy = .{ .products = ["google"] },
+};

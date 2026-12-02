@@ -1,38 +1,6 @@
 import Arguments
 import Foundation
 import Google
-import Readers
-
-enum ClientCommand: ArgumentCommand {
-    static let name = "client"
-
-    static var children: [ArgumentCommandType] {
-        [ClientImportCommand.self]
-    }
-
-    static func components() throws -> [CommandComponentLowerable] {
-        [about("The Desktop OAuth client a profile authorizes through.")]
-    }
-}
-
-enum ClientImportCommand: RunnableArgumentCommand {
-    static let name = "import"
-
-    static func components() throws -> [CommandComponentLowerable] {
-        [
-            about("Store a Desktop client's client_secret_….json in the Keychain. The file can be deleted afterwards."),
-            arg("file", as: String.self, help: "The downloaded client JSON."),
-        ] + CLIOptions.profile()
-    }
-
-    static func run(_ invocation: ParsedInvocation) async throws {
-        let profile = try Profile(invocation)
-        let path = try invocation.require("file", as: String.self)
-        let data = try DataFileReader(URL(fileURLWithPath: (path as NSString).expandingTildeInPath)).read().data
-        let client = try await profile.storeClient(data)
-        print("Stored OAuth client \(client.clientID) for profile '\(profile.name)'.")
-    }
-}
 
 enum AuthorizeCommand: RunnableArgumentCommand {
     static let name = "authorize"
@@ -53,7 +21,7 @@ enum AuthorizeCommand: RunnableArgumentCommand {
 
     static func run(_ invocation: ParsedInvocation) async throws {
         let profile = try Profile(invocation)
-        let client = try await profile.client()
+        let client = try profile.client()
         var requested = try scopes([try invocation.value("scopes", as: String.self) ?? "contacts"])
         let existing = try invocation.flag("replace") ? nil : await profile.existingUser()
         if let existing {

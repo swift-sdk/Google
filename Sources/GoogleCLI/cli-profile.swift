@@ -5,7 +5,8 @@ import Milieu
 import Readers
 
 enum CLIFailure: Error, LocalizedError {
-    case noClient(String)
+    case noProfile
+    case unknownProfile(String, known: [String])
     case noUser(String)
     case unknownScope(String)
     case invalidExternalID(String)
@@ -13,8 +14,10 @@ enum CLIFailure: Error, LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .noClient(let profile):
-            return "No OAuth client for profile '\(profile)'. Download a Desktop client JSON from the Cloud console and run `google client import <file> --profile \(profile)`."
+        case .noProfile:
+            return "No Google profile configured. Declare one in ~/.config/google/<name>.frame (`import Google;` then `let <name>: Profile = .{ .client = .{ .id = .{ .env = \"…\" }, .secret = .{ .env = \"…\" } } };`)."
+        case .unknownProfile(let name, let known):
+            return "No Google profile '\(name)'. Configured: \(known.isEmpty ? "none" : known.joined(separator: ", "))."
         case .noUser(let profile):
             return "Profile '\(profile)' is not authorized. Run `google authorize --profile \(profile)`."
         case .unknownScope(let name):
@@ -31,7 +34,7 @@ enum CLIFailure: Error, LocalizedError {
 enum CLIOptions {
     static func profile() -> [CommandComponentLowerable] {
         [
-            opt("profile", as: String.self, default: "default", help: "Credential profile; one Google account each."),
+            opt("profile", as: String.self, help: "A profile from ~/.config/google/*.frame; the first declared when absent."),
             opt(
                 "credentials",
                 as: String.self,
@@ -41,37 +44,52 @@ enum CLIOptions {
     }
 }
 
-/// A profile's credentials in the Keychain: the OAuth client and the
-/// authorized user, each as the JSON the SDK parses.
+/// A profile: its OAuth client from `.config/google/*.frame`, its grant
+/// (the refresh token) from the Keychain, service `google`, item
+/// `<profile>.user`, which `google authorize` writes.
 struct Profile: Sendable {
     static let keychainService = "google"
 
     let name: String
     let credentialsFile: URL?
+    private let configured: Google.OAuthClient?
     private let keychain = KeychainCredentialProvider(service: Profile.keychainService)
 
     init(_ invocation: ParsedInvocation) throws {
-        name = try invocation.value("profile", as: String.self) ?? "default"
+        let requested = try invocation.value("profile", as: String.self)
         credentialsFile = try invocation.value("credentials", as: String.self).map {
             URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath)
         }
+        if credentialsFile != nil {
+            // The authorized_user file carries its own client.
+            name = requested ?? "file"
+            configured = nil
+            return
+        }
+        let configuration = try GoogleConfiguration.load()
+        let profile: GoogleConfiguration.Profile
+        if let requested {
+            guard let found = configuration.profile(named: requested) else {
+                throw CLIFailure.unknownProfile(requested, known: configuration.profiles.map(\.name))
+            }
+            profile = found
+        } else {
+            guard let first = configuration.defaultProfile else {
+                throw CLIFailure.noProfile
+            }
+            profile = first
+        }
+        name = profile.name
+        configured = profile.client
     }
 
-    private var clientReference: CredentialReference { .init("\(name).client") }
     private var userReference: CredentialReference { .init("\(name).user") }
 
-    func client() async throws -> Google.OAuthClient {
-        do {
-            return try Google.OAuthClient(try await keychain.resolve(clientReference).data)
-        } catch CredentialError.missing {
-            throw CLIFailure.noClient(name)
+    func client() throws -> Google.OAuthClient {
+        guard let configured else {
+            throw CLIFailure.noProfile
         }
-    }
-
-    func storeClient(_ json: Data) async throws -> Google.OAuthClient {
-        let client = try Google.OAuthClient(json)
-        try await keychain.store(CredentialMaterial(json), for: clientReference)
-        return client
+        return configured
     }
 
     func user() async throws -> Google.AuthorizedUser {
@@ -79,7 +97,15 @@ struct Profile: Sendable {
             return try Google.AuthorizedUser(DataFileReader(credentialsFile).read().data)
         }
         do {
-            return try Google.AuthorizedUser(try await keychain.resolve(userReference).data)
+            let stored = try Google.AuthorizedUser(try await keychain.resolve(userReference).data)
+            // The configuration is the authority on the client, so a new
+            // secret in the environment applies without authorizing again.
+            return Google.AuthorizedUser(
+                client: try client(),
+                refreshToken: stored.refreshToken,
+                scopes: stored.scopes,
+                account: stored.account
+            )
         } catch CredentialError.missing {
             throw CLIFailure.noUser(name)
         }

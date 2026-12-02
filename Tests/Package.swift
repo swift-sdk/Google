@@ -21,6 +21,7 @@ let package = Package(
             dependencies: [
                 .product(name: "Google", package: "Google"),
                 .product(name: "GoogleContacts", package: "Google"),
+                .product(name: "GoogleBusinessProfile", package: "Google"),
                 .product(name: "Primitives", package: "Primitives"),
                 .product(name: "Testing", package: "Testing"),
             ]

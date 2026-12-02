@@ -10,6 +10,8 @@ let package = Package(
         .library(name: "Google", targets: ["Google"]),
         // People API: contacts and contact groups
         .library(name: "GoogleContacts", targets: ["GoogleContacts"]),
+        // Business Profile: accounts, locations, reviews and review snapshots
+        .library(name: "GoogleBusinessProfile", targets: ["GoogleBusinessProfile"]),
         .executable(name: "google", targets: ["GoogleCLI"]),
     ],
     dependencies: [
@@ -21,6 +23,7 @@ let package = Package(
         .package(url: "https://github.com/swift-lco/Arguments.git", branch: "master"),
         .package(url: "https://github.com/lco-langs/Frame.git", branch: "master"),
         .package(url: "https://github.com/swift-lco/IO.git", branch: "master"),
+        .package(url: "https://github.com/swift-lco/Writers.git", branch: "master"),
     ],
     targets: [
         .target(
@@ -40,17 +43,27 @@ let package = Package(
             ],
             path: "Sources/GoogleContacts"
         ),
+        .target(
+            name: "GoogleBusinessProfile",
+            dependencies: [
+                "Google",
+                .product(name: "Primitives", package: "Primitives"),
+            ],
+            path: "Sources/GoogleBusinessProfile"
+        ),
         .executableTarget(
             name: "GoogleCLI",
             dependencies: [
                 "Google",
                 "GoogleContacts",
+                "GoogleBusinessProfile",
                 .product(name: "Arguments", package: "Arguments"),
                 .product(name: "Milieu", package: "Milieu"),
                 .product(name: "Readers", package: "Readers"),
                 .product(name: "Frame", package: "Frame"),
                 .product(name: "Roots", package: "Frame"),
                 .product(name: "IO", package: "IO"),
+                .product(name: "Writers", package: "Writers"),
             ],
             path: "Sources/GoogleCLI"
         ),

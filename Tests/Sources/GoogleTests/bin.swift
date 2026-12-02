@@ -79,5 +79,17 @@ enum GoogleTestSuite {
         Test("contacts-upsert-creates-updates-keeps") {
             try await ContactsTests.upsert()
         }
+        Test("business-names") {
+            try BusinessTests.names()
+        }
+        Test("business-review-comments") {
+            try BusinessTests.comments()
+        }
+        Test("business-photo-names") {
+            try BusinessTests.photos()
+        }
+        Test("business-listing-and-snapshot") {
+            try await BusinessTests.listingAndSnapshot()
+        }
     }
 }

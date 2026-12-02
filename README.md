@@ -9,6 +9,12 @@ Swift package for Google APIs.
 - `GoogleContacts`: the People API. Contacts, contact groups, and an upsert
   keyed by an external id. What it writes shows up in Gmail and in every app
   that syncs the account, including Apple Contacts.
+- `GoogleBusinessProfile`: accounts, locations and reviews (read-only), the
+  review comment split into original and Google's translation, and review
+  snapshots (`google.gbp.reviews/1`): every review of a location in neutral
+  JSON plus reviewer photos under stable names, byte-identical when nothing
+  changed. `google gbp reviews snapshot --out <dir>` writes one; the location
+  comes from `--location` or the profile's `.business = .{ .location = … }`.
 - `google`: the command line, a thin layer over the same operations.
 
 Product targets depend on `Google`, never on each other.

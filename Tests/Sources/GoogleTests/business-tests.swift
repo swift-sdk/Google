@@ -1,0 +1,117 @@
+import Foundation
+import Google
+import GoogleBusinessProfile
+import Testing
+
+enum BusinessTests {
+    static let business = "https://www.googleapis.com/auth/business.manage"
+
+    static func names() throws {
+        let location = try GoogleBusinessProfile.LocationName("accounts/111/locations/222")
+        try Expect.equal(location.account.raw, "accounts/111", "Location keeps its account")
+        let joined = try GoogleBusinessProfile.LocationName(account: .init("accounts/111"), location: "locations/222")
+        try Expect.equal(joined, location, "Business Information name joined with its account")
+        _ = try GoogleBusinessProfile.ReviewName("accounts/111/locations/222/reviews/abc-DEF_9")
+        try Expect.throwsError("Bare v1 location") { _ = try GoogleBusinessProfile.LocationName("locations/222") }
+        try Expect.throwsError("Path injection") { _ = try GoogleBusinessProfile.LocationName("accounts/111/locations/..") }
+        try Expect.throwsError("Extra segment") { _ = try GoogleBusinessProfile.AccountName("accounts/111/x") }
+    }
+
+    static func comments() throws {
+        typealias Comment = GoogleBusinessProfile.ReviewComment
+        try Expect.equal(
+            Comment(parsing: "Heel goed.\n\n(Translated by Google)\nVery good."),
+            Comment(original: "Heel goed.", translation: "Very good."),
+            "Original first, English marker"
+        )
+        try Expect.equal(
+            Comment(parsing: "Very good.\n\n(Vertaald door Google)\nHeel goed. "),
+            Comment(original: "Very good.", translation: "Heel goed."),
+            "Original first, Dutch marker, trimmed"
+        )
+        try Expect.equal(
+            Comment(parsing: "(Translated by Google) Very good.\n\n(Original)\nHeel goed."),
+            Comment(original: "Heel goed.", translation: "Very good."),
+            "Translation first"
+        )
+        try Expect.equal(
+            Comment(parsing: "  Line one.\nLine two (Translated by Google) inline.  "),
+            Comment(original: "Line one.\nLine two (Translated by Google) inline.", translation: nil),
+            "No marker on its own line: all original"
+        )
+    }
+
+    static func photos() throws {
+        typealias Snapshot = GoogleBusinessProfile.ReviewSnapshot
+        try Expect.equal(
+            Snapshot.photoStem(URL(string: "https://lh3.example.com/a/ACg8ocAAA_b-1=s120-c-rp-mo-br100")!),
+            "ACg8ocAAA_b-1",
+            "Token after /a/"
+        )
+        try Expect.equal(
+            Snapshot.photoStem(URL(string: "https://lh3.example.com/a-/ALV-UjBBB=s120-c-rp-mo-ba3-br100")!),
+            "ALV-UjBBB",
+            "Token after /a-/"
+        )
+        let first = Snapshot.photoStem(URL(string: "https://lh3.example.com/other/photo-1")!)
+        let second = Snapshot.photoStem(URL(string: "https://lh3.example.com/other/photo-2")!)
+        try Expect.true(first.hasPrefix("url-") && first.count == 20, "Other URLs hash")
+        try Expect.true(first != second, "Different URLs, different names")
+        try Expect.equal(Snapshot.photoExtension(contentType: "image/png; charset=binary"), "png", "PNG")
+        try Expect.equal(Snapshot.photoExtension(contentType: "image/webp"), "webp", "WebP")
+        try Expect.equal(Snapshot.photoExtension(contentType: nil), "jpg", "Default jpg")
+    }
+
+    /// Two review pages, Google's totals on the first, then a snapshot.
+    static func listingAndSnapshot() async throws {
+        let server = FixtureServer { request, _ in
+            let path = request.url?.path ?? ""
+            let query = request.url?.query ?? ""
+            switch path {
+            case Fixtures.tokenPath:
+                return (200, Fixtures.token(scope: business), [:])
+            case "/v4/accounts/111/locations/222/reviews":
+                try Expect.true(query.contains("pageSize=50"), "Page size 50")
+                if query.contains("pageToken=next") {
+                    return (200, #"{"reviews":[\#(review("r2", time: "2024-01-01T10:00:00Z", photo: "/a-/ALV-UjBBB=s120", stars: "FOUR", comment: "Fine."))]}"#, [:])
+                }
+                return (200, #"{"reviews":[\#(review("r1", time: "2025-01-01T10:00:00Z", photo: "/a/ACg8ocAAA=s120", stars: "FIVE", comment: "Goed.\n\n(Translated by Google)\nGood."))],"averageRating":4.5,"totalReviewCount":2,"nextPageToken":"next"}"#, [:])
+            default:
+                return (404, #"{"error":{"status":"NOT_FOUND"}}"#, [:])
+            }
+        }
+        let google = Google.Client(
+            authorizer: try Google.Authorizer(user: Fixtures.user(scopes: [business]), oauth: Google.OAuth(transport: server.transport)),
+            transport: server.transport,
+            sleep: { _ in }
+        )
+        let location = try GoogleBusinessProfile.LocationName("accounts/111/locations/222")
+        let listing = try await GoogleBusinessProfile.Client(google).reviews(of: location)
+
+        try Expect.equal(listing.reviews.count, 2, "Both pages")
+        try Expect.true(listing.isComplete, "Matches Google's total")
+        try Expect.equal(listing.averageRating, 4.5, "Average from first page")
+        try Expect.equal(listing.reviews.map(\.rating), [5, 4], "Star ratings")
+        try Expect.equal(listing.reviews[0].comment?.translation, "Good.", "Comment split")
+
+        let photos = Dictionary(uniqueKeysWithValues: listing.reviews.compactMap(\.reviewer.photoURL).map {
+            ($0, GoogleBusinessProfile.ReviewSnapshot.photoStem($0) + ".png")
+        })
+        let snapshot = GoogleBusinessProfile.ReviewSnapshot(listing, photos: photos)
+        try Expect.equal(snapshot.schema, "google.gbp.reviews/1", "Schema")
+        try Expect.equal(snapshot.reviews.map(\.reviewer.photo), ["ACg8ocAAA.png", "ALV-UjBBB.png"], "Photos by stable name, newest first")
+
+        let encoded = try snapshot.encoded()
+        try Expect.equal(encoded, try snapshot.encoded(), "Stable bytes")
+        let decoded = try JSONDecoder().decode(GoogleBusinessProfile.ReviewSnapshot.self, from: encoded)
+        try Expect.equal(decoded, snapshot, "Round trip")
+
+        let short = GoogleBusinessProfile.ReviewListing(location: location, reviews: [listing.reviews[0]], averageRating: 4.5, totalReviewCount: 2)
+        try Expect.true(!short.isComplete, "A missing review is detected")
+    }
+
+    private static func review(_ id: String, time: String, photo: String, stars: String, comment: String) -> String {
+        let escaped = comment.replacingOccurrences(of: "\n", with: "\\n")
+        return #"{"name":"accounts/111/locations/222/reviews/\#(id)","reviewer":{"displayName":"Reviewer \#(id)","profilePhotoUrl":"https://lh3.example.com\#(photo)"},"starRating":"\#(stars)","comment":"\#(escaped)","createTime":"\#(time)","updateTime":"\#(time)"}"#
+    }
+}

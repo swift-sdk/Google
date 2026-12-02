@@ -1,6 +1,7 @@
 import Foundation
 import Frame
 import Google
+import GoogleBusinessProfile
 import IO
 import Readers
 import Roots
@@ -15,6 +16,7 @@ enum GoogleFrame {
     static let module = Frame.Module("Google", types: [
         .decodable(Setting.self, named: "Setting"),
         .decodable(Client.self, named: "Client"),
+        .decodable(Business.self, named: "Business"),
         .decodable(Profile.self, named: "Profile"),
     ])
 
@@ -52,8 +54,14 @@ enum GoogleFrame {
         let secret: Secret
     }
 
+    /// Business Profile settings: the location `gbp reviews snapshot` reads.
+    struct Business: Sendable, Hashable, Decodable {
+        let location: String?
+    }
+
     struct Profile: Sendable, Hashable, Decodable {
         let client: Client
+        let business: Business?
         let about: String?
     }
 }
@@ -70,6 +78,7 @@ struct GoogleConfiguration: Sendable {
     struct Profile: Sendable {
         let name: String
         let client: Google.OAuthClient
+        let businessLocation: GoogleBusinessProfile.LocationName?
         let about: String?
         let file: URL
     }
@@ -167,7 +176,14 @@ struct GoogleConfiguration: Sendable {
             } catch {
                 throw Failure.client(profile: name, failure: error)
             }
-            return Profile(name: name, client: client, about: spec.about, file: file)
+            var businessLocation: GoogleBusinessProfile.LocationName?
+            if let location = spec.business?.location {
+                guard let parsed = try? GoogleBusinessProfile.LocationName(location) else {
+                    throw Failure.invalid(file: file.path, message: "Profile '\(name)': business.location must be accounts/{id}/locations/{id}, got \(location).")
+                }
+                businessLocation = parsed
+            }
+            return Profile(name: name, client: client, businessLocation: businessLocation, about: spec.about, file: file)
         }
     }
 

@@ -1,6 +1,7 @@
 import Arguments
 import Foundation
 import Google
+import GoogleBusinessProfile
 import Milieu
 import Readers
 
@@ -8,6 +9,8 @@ enum CLIFailure: Error, LocalizedError {
     case noProfile
     case unknownProfile(String, known: [String])
     case noUser(String)
+    case noLocation(String)
+    case incompleteReviews(fetched: Int, total: Int)
     case unknownScope(String)
     case invalidExternalID(String)
     case timedOut
@@ -18,6 +21,10 @@ enum CLIFailure: Error, LocalizedError {
             return "No Google profile configured. Declare one in ~/.config/google/<name>.frame (`import Google;` then `let <name>: Profile = .{ .client = .{ .id = .{ .env = \"…\" }, .secret = .{ .env = \"…\" } } };`)."
         case .unknownProfile(let name, let known):
             return "No Google profile '\(name)'. Configured: \(known.isEmpty ? "none" : known.joined(separator: ", "))."
+        case .noLocation(let profile):
+            return "No location for profile '\(profile)'. Pass --location, or set .business = .{ .location = \"accounts/…/locations/…\" } on the profile (`google gbp locations` lists them)."
+        case .incompleteReviews(let fetched, let total):
+            return "Fetched \(fetched) reviews but Google reports \(total); nothing was written."
         case .noUser(let profile):
             return "Profile '\(profile)' is not authorized. Run `google authorize --profile \(profile)`."
         case .unknownScope(let name):
@@ -52,6 +59,8 @@ struct Profile: Sendable {
 
     let name: String
     let credentialsFile: URL?
+    /// The profile's Business Profile location, from its configuration.
+    let businessLocation: GoogleBusinessProfile.LocationName?
     private let configured: Google.OAuthClient?
     private let keychain = KeychainCredentialProvider(service: Profile.keychainService)
 
@@ -64,6 +73,7 @@ struct Profile: Sendable {
             // The authorized_user file carries its own client.
             name = requested ?? "file"
             configured = nil
+            businessLocation = nil
             return
         }
         let configuration = try GoogleConfiguration.load()
@@ -81,6 +91,7 @@ struct Profile: Sendable {
         }
         name = profile.name
         configured = profile.client
+        businessLocation = profile.businessLocation
     }
 
     private var userReference: CredentialReference { .init("\(name).user") }

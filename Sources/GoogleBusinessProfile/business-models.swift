@@ -61,6 +61,8 @@ public extension GoogleBusinessProfile {
         public let name: LocationName
         public let title: String?
         public let placeID: String?
+        /// Google's link to the location on Maps.
+        public let mapsURL: URL?
     }
 
     struct Reviewer: Sendable, Hashable {

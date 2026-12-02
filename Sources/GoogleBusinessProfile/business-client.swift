@@ -104,6 +104,7 @@ struct LocationsResponse: Decodable, Sendable {
     struct Location: Decodable, Sendable {
         struct Metadata: Decodable, Sendable {
             let placeId: String?
+            let mapsUri: String?
         }
 
         let name: String?
@@ -114,7 +115,12 @@ struct LocationsResponse: Decodable, Sendable {
             guard let name, let parsed = try? GoogleBusinessProfile.LocationName(account: account, location: name) else {
                 throw Google.Failure.invalidResponse
             }
-            return .init(name: parsed, title: title, placeID: metadata?.placeId)
+            return .init(
+                name: parsed,
+                title: title,
+                placeID: metadata?.placeId,
+                mapsURL: metadata?.mapsUri.flatMap(URL.init(string:))
+            )
         }
     }
 

@@ -70,6 +70,8 @@ enum BusinessTests {
             switch path {
             case Fixtures.tokenPath:
                 return (200, Fixtures.token(scope: business), [:])
+            case "/v1/accounts/111/locations":
+                return (200, #"{"locations":[{"name":"locations/222","title":"Example","metadata":{"placeId":"place-1","mapsUri":"https://maps.example.com/?cid=1"}}]}"#, [:])
             case "/v4/accounts/111/locations/222/reviews":
                 try Expect.true(query.contains("pageSize=50"), "Page size 50")
                 if query.contains("pageToken=next") {
@@ -86,7 +88,10 @@ enum BusinessTests {
             sleep: { _ in }
         )
         let location = try GoogleBusinessProfile.LocationName("accounts/111/locations/222")
-        let listing = try await GoogleBusinessProfile.Client(google).reviews(of: location)
+        let client = GoogleBusinessProfile.Client(google)
+        let listing = try await client.reviews(of: location)
+        let place = try await client.locations(in: location.account).first { $0.name == location }
+        try Expect.equal(place?.mapsURL?.absoluteString, "https://maps.example.com/?cid=1", "Maps link of the location")
 
         try Expect.equal(listing.reviews.count, 2, "Both pages")
         try Expect.true(listing.isComplete, "Matches Google's total")
@@ -97,7 +102,8 @@ enum BusinessTests {
         let photos = Dictionary(uniqueKeysWithValues: listing.reviews.compactMap(\.reviewer.photoURL).map {
             ($0, GoogleBusinessProfile.ReviewSnapshot.photoStem($0) + ".png")
         })
-        let snapshot = GoogleBusinessProfile.ReviewSnapshot(listing, photos: photos)
+        let snapshot = GoogleBusinessProfile.ReviewSnapshot(listing, photos: photos, mapsURL: place?.mapsURL)
+        try Expect.equal(snapshot.mapsUri, "https://maps.example.com/?cid=1", "Maps link in the snapshot")
         try Expect.equal(snapshot.schema, "google.gbp.reviews/1", "Schema")
         try Expect.equal(snapshot.reviews.map(\.reviewer.photo), ["ACg8ocAAA.png", "ALV-UjBBB.png"], "Photos by stable name, newest first")
 

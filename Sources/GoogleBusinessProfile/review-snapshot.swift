@@ -29,15 +29,19 @@ public extension GoogleBusinessProfile {
 
         public let schema: String
         public let location: String
+        /// Google's link to the location on Maps. Google gives no link to a
+        /// single review; `nil` when the location is not on Maps.
+        public let mapsUri: String?
         public let averageRating: Double?
         public let totalReviewCount: Int?
         /// Newest `createTime` first, then by name.
         public let reviews: [Entry]
 
         /// `photos` maps a review's photo URL to its downloaded file name.
-        public init(_ listing: ReviewListing, photos: [URL: String]) {
+        public init(_ listing: ReviewListing, photos: [URL: String], mapsURL: URL?) {
             schema = Self.schemaName
             location = listing.location.raw
+            mapsUri = mapsURL?.absoluteString
             averageRating = listing.averageRating
             totalReviewCount = listing.totalReviewCount
             reviews = listing.reviews

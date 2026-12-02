@@ -60,10 +60,10 @@ enum BusinessLocationsCommand: RunnableArgumentCommand {
         var rows: [[String]] = []
         for account in accounts {
             for location in try await client.locations(in: account) {
-                rows.append([location.title ?? "", location.name.raw, location.placeID ?? ""])
+                rows.append([location.title ?? "", location.name.raw, location.placeID ?? "", location.mapsURL?.absoluteString ?? ""])
             }
         }
-        printTable(["TITLE", "LOCATION", "PLACE ID"], rows)
+        printTable(["TITLE", "LOCATION", "PLACE ID", "MAPS"], rows)
     }
 }
 
@@ -104,14 +104,16 @@ enum BusinessReviewsSnapshotCommand: RunnableArgumentCommand {
         let out = URL(fileURLWithPath: (try invocation.require("out", as: String.self) as NSString).expandingTildeInPath, isDirectory: true)
         let dryRun = try invocation.flag("dry-run")
 
-        let listing = try await businessClient(profile).reviews(of: location)
+        let client = try await businessClient(profile)
+        let listing = try await client.reviews(of: location)
         guard listing.isComplete else {
             throw CLIFailure.incompleteReviews(fetched: listing.reviews.count, total: listing.totalReviewCount ?? 0)
         }
 
+        let mapsURL = try await client.locations(in: location.account).first { $0.name == location }?.mapsURL
         let photos = try await PhotoStore(directory: out.appendingPathComponent("photos", isDirectory: true))
             .ensure(listing.reviews.compactMap(\.reviewer.photoURL), dryRun: dryRun)
-        let snapshot = GoogleBusinessProfile.ReviewSnapshot(listing, photos: photos.files)
+        let snapshot = GoogleBusinessProfile.ReviewSnapshot(listing, photos: photos.files, mapsURL: mapsURL)
         let data = try snapshot.encoded()
 
         let file = out.appendingPathComponent("reviews.json")

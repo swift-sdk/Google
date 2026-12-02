@@ -7,7 +7,7 @@ enum AdsCommand: ArgumentCommand {
     static let name = "ads"
 
     static var children: [ArgumentCommandType] {
-        [AdsCustomersCommand.self, AdsLinkCommand.self, AdsQueryCommand.self, AdsConversionActionCommand.self]
+        [AdsCustomersCommand.self, AdsLinkCommand.self, AdsQueryCommand.self, AdsConversionActionCommand.self, AdsCampaignCommand.self, AdsNegativeKeywordsCommand.self]
     }
 
     static func components() throws -> [CommandComponentLowerable] {
@@ -200,7 +200,102 @@ enum AdsConversionActionCommand: RunnableArgumentCommand {
             print("plan only; run again with --apply.")
             return
         }
-        try await ads.update("conversionActions", resourceName: resource, fields: fields, in: customer)
+        if fields["status"] == .string("REMOVED") {
+            // The API removes with a remove operation, not a status.
+            try await ads.remove("conversionActions", resourceName: resource, in: customer)
+            fields["status"] = nil
+        }
+        if !fields.isEmpty {
+            try await ads.update("conversionActions", resourceName: resource, fields: fields, in: customer)
+        }
         print("applied.")
+    }
+}
+
+/// The campaign named exactly `name`: its resource name, status and negative keywords.
+private func campaign(named name: String, in customer: GoogleAds.CustomerID, ads: GoogleAds.Client) async throws -> (resource: String, status: String, negatives: [String])? {
+    let escaped = name.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
+    let rows = try await ads.search(
+        "SELECT campaign.resource_name, campaign.status FROM campaign WHERE campaign.name = '\(escaped)' AND campaign.status != REMOVED",
+        in: customer
+    )
+    guard rows.count == 1, let resource = rows[0]["campaign"]?["resourceName"]?.string else {
+        print(rows.isEmpty ? "No campaign named '\(name)'." : "\(rows.count) campaigns are named '\(name)'; refusing to guess.")
+        return nil
+    }
+    let negatives = try await ads.search(
+        "SELECT campaign_criterion.keyword.text FROM campaign_criterion WHERE campaign.resource_name = '\(resource)' AND campaign_criterion.negative = TRUE AND campaign_criterion.type = KEYWORD",
+        in: customer
+    ).compactMap { $0["campaignCriterion"]?["keyword"]?["text"]?.string }
+    return (resource, rows[0]["campaign"]?["status"]?.string ?? "?", negatives)
+}
+
+enum AdsCampaignCommand: RunnableArgumentCommand {
+    static let name = "campaign"
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("Pause or enable a campaign by its exact name. Prints the plan; --apply changes it."),
+            arg("name", as: String.self, help: "The campaign's name."),
+            opt("customer", as: String.self, arity: .required, help: "The account, e.g. 123-456-7890."),
+            opt("status", as: String.self, arity: .required, help: "paused or enabled."),
+            flag("apply", negation: .none, help: "Make the change."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let customer = try GoogleAds.CustomerID(try invocation.require("customer", as: String.self))
+        let name = try invocation.require("name", as: String.self)
+        let status = try invocation.require("status", as: String.self).uppercased()
+        guard ["PAUSED", "ENABLED"].contains(status) else { throw CLIFailure.invalidSwitch(status) }
+        let ads = try await adsClient(invocation)
+        guard let found = try await campaign(named: name, in: customer, ads: ads) else { return }
+        print("campaign  \(name): \(found.status) -> \(status)")
+        guard found.status != status else {
+            print("nothing to change.")
+            return
+        }
+        guard try invocation.flag("apply") else {
+            print("plan only; run again with --apply.")
+            return
+        }
+        try await ads.update("campaigns", resourceName: found.resource, fields: ["status": .string(status)], in: customer)
+        print("applied.")
+    }
+}
+
+enum AdsNegativeKeywordsCommand: RunnableArgumentCommand {
+    static let name = "negative-keywords"
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("Add phrase-match negative keywords to a campaign (a search containing the phrase no longer shows the ads). Lists the existing ones; prints the plan; --apply adds the missing ones."),
+            arg("campaign", as: String.self, help: "The campaign's name."),
+            opt("customer", as: String.self, arity: .required, help: "The account, e.g. 123-456-7890."),
+            opt("add", as: String.self, help: "Comma-separated phrases to exclude."),
+            flag("apply", negation: .none, help: "Add them."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let customer = try GoogleAds.CustomerID(try invocation.require("customer", as: String.self))
+        let name = try invocation.require("campaign", as: String.self)
+        let ads = try await adsClient(invocation)
+        guard let found = try await campaign(named: name, in: customer, ads: ads) else { return }
+        print("existing  \(found.negatives.isEmpty ? "none" : found.negatives.sorted().joined(separator: ", "))")
+        let wanted = (try invocation.value("add", as: String.self) ?? "")
+            .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty }
+        let missing = wanted.filter { !found.negatives.map { $0.lowercased() }.contains($0) }
+        for phrase in missing { print("add       \"\(phrase)\" (phrase)") }
+        guard !missing.isEmpty else {
+            print("nothing to add.")
+            return
+        }
+        guard try invocation.flag("apply") else {
+            print("plan only; run again with --apply.")
+            return
+        }
+        try await ads.addNegativeKeywords(missing, toCampaign: found.resource, in: customer)
+        print("applied: \(missing.count) added.")
     }
 }

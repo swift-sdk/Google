@@ -185,6 +185,34 @@ public extension GoogleAds {
             return try await mutate("/\(customer.resourceName)/\(service):mutate", body: body, login: customer)
         }
 
+        /// Removes one resource through its service; the API's only way to remove
+        /// (setting a REMOVED status is refused).
+        public func remove(_ service: String, resourceName: String, in customer: CustomerID) async throws {
+            guard service.allSatisfy(\.isLetter),
+                  resourceName.hasPrefix("\(customer.resourceName)/\(service)/"),
+                  !resourceName.contains("..")
+            else {
+                throw Google.Failure.invalidResponse
+            }
+            let body: Row = .object(["operations": .array([.object(["remove": .string(resourceName)])])])
+            _ = try await mutate("/\(customer.resourceName)/\(service):mutate", body: body, login: customer)
+        }
+
+        /// Adds negative keywords to a campaign (phrase match: blocks any search containing the phrase).
+        public func addNegativeKeywords(_ phrases: [String], toCampaign campaign: String, in customer: CustomerID) async throws {
+            guard campaign.hasPrefix("\(customer.resourceName)/campaigns/"), !campaign.contains("..") else {
+                throw Google.Failure.invalidResponse
+            }
+            let operations: [Row] = phrases.map { phrase in
+                .object(["create": .object([
+                    "campaign": .string(campaign),
+                    "negative": .bool(true),
+                    "keyword": .object(["text": .string(phrase), "matchType": .string("PHRASE")]),
+                ])])
+            }
+            _ = try await mutate("/\(customer.resourceName)/campaignCriteria:mutate", body: .object(["operations": .array(operations)]), login: customer)
+        }
+
         private func mutate(_ path: String, body: Row, login: CustomerID) async throws -> Row {
             try await send(path, body: body, login: login, idempotent: false)
         }

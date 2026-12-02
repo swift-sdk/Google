@@ -264,10 +264,11 @@ enum AnalyticsEnhancedMeasurementCommand: RunnableArgumentCommand {
 
         for stream in try await admin.webStreams(of: property) {
             let settings = try await admin.enhancedMeasurement(of: stream)
-            func show(_ value: Bool?) -> String { value.map { $0 ? "on" : "off" } ?? "?" }
+            // Google's JSON leaves out switches that are off.
+            func show(_ value: Bool?) -> String { (value ?? false) ? "on" : "off" }
             print("\(stream.displayName) \(stream.measurementID ?? "") \(stream.defaultURI ?? "")")
             print("  enhanced measurement \(show(settings.streamEnabled)): page changes \(show(settings.pageChangesEnabled)), scrolls \(show(settings.scrollsEnabled)), outbound clicks \(show(settings.outboundClicksEnabled)), site search \(show(settings.siteSearchEnabled)), video \(show(settings.videoEngagementEnabled)), downloads \(show(settings.fileDownloadsEnabled)), form interactions \(show(settings.formInteractionsEnabled))")
-            guard let wanted, settings.formInteractionsEnabled != wanted else { continue }
+            guard let wanted, (settings.formInteractionsEnabled ?? false) != wanted else { continue }
             if apply {
                 let updated = try await admin.setFormInteractions(wanted, on: stream)
                 print("  form interactions now \(show(updated.formInteractionsEnabled))")

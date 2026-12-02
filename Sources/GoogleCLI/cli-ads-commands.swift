@@ -7,7 +7,7 @@ enum AdsCommand: ArgumentCommand {
     static let name = "ads"
 
     static var children: [ArgumentCommandType] {
-        [AdsCustomersCommand.self, AdsLinkCommand.self]
+        [AdsCustomersCommand.self, AdsLinkCommand.self, AdsQueryCommand.self]
     }
 
     static func components() throws -> [CommandComponentLowerable] {
@@ -90,5 +90,59 @@ enum AdsLinkCommand: RunnableArgumentCommand {
         try await ads.accept(link, as: client)
         let status = try await ads.managerLinks(of: client).first { $0.manager == manager }?.status ?? "?"
         print("linked    \(client) under \(manager): \(status.lowercased())")
+    }
+}
+
+enum AdsQueryCommand: RunnableArgumentCommand {
+    static let name = "query"
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("Run a GAQL query and print every row as a table (columns are the fields' paths, money in micros as Google returns it)."),
+            arg("gaql", as: String.self, help: "e.g. \"SELECT campaign.name, metrics.cost_micros FROM campaign WHERE segments.date DURING LAST_30_DAYS\"."),
+            opt("customer", as: String.self, arity: .required, help: "The account to query, e.g. 123-456-7890."),
+            opt("login", as: String.self, help: "A manager to act through (login-customer-id)."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let customer = try GoogleAds.CustomerID(try invocation.require("customer", as: String.self))
+        let login = try invocation.value("login", as: String.self).map { try GoogleAds.CustomerID($0) }
+        let rows = try await adsClient(invocation).search(try invocation.require("gaql", as: String.self), in: customer, login: login)
+
+        var columns: [String] = []
+        let flat = rows.map { row -> [String: String] in
+            var values: [String: String] = [:]
+            flatten(row, "", into: &values)
+            for key in values.keys.sorted() where !columns.contains(key) && !key.hasSuffix("resourceName") {
+                columns.append(key)
+            }
+            return values
+        }
+        printTable(columns, flat.map { row in columns.map { row[$0] ?? "" } })
+        print("rows      \(rows.count)")
+    }
+
+    static func flatten(_ value: Google.JSON, _ path: String, into values: inout [String: String]) {
+        switch value {
+        case .object(let object):
+            for (key, child) in object {
+                flatten(child, path.isEmpty ? key : "\(path).\(key)", into: &values)
+            }
+        case .array(let items):
+            values[path] = items.map { item -> String in
+                var nested: [String: String] = [:]
+                flatten(item, "", into: &nested)
+                return nested.values.sorted().joined(separator: "/")
+            }.joined(separator: ", ")
+        case .string(let text):
+            values[path] = text
+        case .number(let number):
+            values[path] = number == number.rounded() && abs(number) < 1e15 ? String(Int(number)) : String(number)
+        case .bool(let flag):
+            values[path] = flag ? "true" : "false"
+        case .null:
+            values[path] = ""
+        }
     }
 }

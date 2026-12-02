@@ -7,7 +7,7 @@ enum AdsCommand: ArgumentCommand {
     static let name = "ads"
 
     static var children: [ArgumentCommandType] {
-        [AdsCustomersCommand.self, AdsLinkCommand.self, AdsQueryCommand.self]
+        [AdsCustomersCommand.self, AdsLinkCommand.self, AdsQueryCommand.self, AdsConversionActionCommand.self]
     }
 
     static func components() throws -> [CommandComponentLowerable] {
@@ -144,5 +144,63 @@ enum AdsQueryCommand: RunnableArgumentCommand {
         case .null:
             values[path] = ""
         }
+    }
+}
+
+enum AdsConversionActionCommand: RunnableArgumentCommand {
+    static let name = "conversion-action"
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("Change a conversion action by its exact name: status (enabled, hidden, removed) and whether it is primary (counts in Conversions and steers bidding) or secondary (reported in All conversions only). Prints the plan; --apply changes it."),
+            arg("name", as: String.self, help: "The conversion action's name, as `google ads query` shows it."),
+            opt("customer", as: String.self, arity: .required, help: "The account, e.g. 123-456-7890."),
+            opt("status", as: String.self, help: "enabled, hidden or removed."),
+            opt("primary", as: String.self, help: "true (primary) or false (secondary)."),
+            flag("apply", negation: .none, help: "Make the change."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let customer = try GoogleAds.CustomerID(try invocation.require("customer", as: String.self))
+        let name = try invocation.require("name", as: String.self)
+        let ads = try await adsClient(invocation)
+        let escaped = name.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
+        let rows = try await ads.search(
+            "SELECT conversion_action.resource_name, conversion_action.name, conversion_action.status, conversion_action.primary_for_goal FROM conversion_action WHERE conversion_action.name = '\(escaped)'",
+            in: customer
+        )
+        guard rows.count == 1, let action = rows.first?["conversionAction"], let resource = action["resourceName"]?.string else {
+            print(rows.isEmpty ? "No conversion action named '\(name)'." : "\(rows.count) conversion actions are named '\(name)'; refusing to guess.")
+            return
+        }
+
+        var fields: [String: Google.JSON] = [:]
+        if let status = try invocation.value("status", as: String.self) {
+            guard ["enabled", "hidden", "removed"].contains(status.lowercased()) else { throw CLIFailure.invalidSwitch(status) }
+            if action["status"]?.string != status.uppercased() {
+                fields["status"] = .string(status.uppercased())
+            }
+        }
+        if let primary = try invocation.value("primary", as: String.self) {
+            guard ["true", "false"].contains(primary) else { throw CLIFailure.invalidSwitch(primary) }
+            if (action["primaryForGoal"]?.bool ?? false) != (primary == "true") {
+                fields["primaryForGoal"] = .bool(primary == "true")
+            }
+        }
+        print("action    \(name): status \(action["status"]?.string ?? "?"), \((action["primaryForGoal"]?.bool ?? false) ? "primary" : "secondary")")
+        guard !fields.isEmpty else {
+            print("nothing to change.")
+            return
+        }
+        for (key, value) in fields.sorted(by: { $0.key < $1.key }) {
+            print("set       \(key) = \(value.string ?? (value.bool.map { $0 ? "true" : "false" } ?? "?"))")
+        }
+        guard try invocation.flag("apply") else {
+            print("plan only; run again with --apply.")
+            return
+        }
+        try await ads.update("conversionActions", resourceName: resource, fields: fields, in: customer)
+        print("applied.")
     }
 }

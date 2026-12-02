@@ -165,6 +165,26 @@ public extension GoogleAds {
             return rows
         }
 
+        /// Updates one resource through its service (`conversionActions`, `campaigns`, …):
+        /// only the fields in `update`, named in the update mask.
+        @discardableResult
+        public func update(_ service: String, resourceName: String, fields: [String: Row], in customer: CustomerID) async throws -> Row {
+            guard service.allSatisfy(\.isLetter),
+                  resourceName.hasPrefix("\(customer.resourceName)/\(service)/"),
+                  !resourceName.contains("..")
+            else {
+                throw Google.Failure.invalidResponse
+            }
+            var update = fields
+            update["resourceName"] = .string(resourceName)
+            let mask = fields.keys.sorted().joined(separator: ",")
+            let body: Row = .object(["operations": .array([.object([
+                "update": .object(update),
+                "updateMask": .string(mask),
+            ])])])
+            return try await mutate("/\(customer.resourceName)/\(service):mutate", body: body, login: customer)
+        }
+
         private func mutate(_ path: String, body: Row, login: CustomerID) async throws -> Row {
             try await send(path, body: body, login: login, idempotent: false)
         }

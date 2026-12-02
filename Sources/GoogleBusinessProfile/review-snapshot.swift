@@ -17,6 +17,15 @@ public extension GoogleBusinessProfile {
             public let photoUrl: String?
         }
 
+        /// A photo the reviewer attached: file names under `media/`. Its URL
+        /// is left out, as Google may issue a new one for the same photo.
+        public struct Photo: Codable, Sendable, Hashable {
+            public let file: String
+            /// The same photo, smaller.
+            public let small: String
+            public let label: String?
+        }
+
         public struct Entry: Codable, Sendable, Hashable {
             public let name: String
             public let reviewer: Reviewer
@@ -25,6 +34,8 @@ public extension GoogleBusinessProfile {
             public let createTime: String
             public let updateTime: String
             public let reply: ReviewReply?
+            /// `nil` when the review has none.
+            public let photos: [Photo]?
         }
 
         public let schema: String
@@ -37,8 +48,10 @@ public extension GoogleBusinessProfile {
         /// Newest `createTime` first, then by name.
         public let reviews: [Entry]
 
-        /// `photos` maps a review's photo URL to its downloaded file name.
-        public init(_ listing: ReviewListing, photos: [URL: String], mapsURL: URL?) {
+        /// `photos` (reviewers) and `media` (photos attached to reviews) map
+        /// a stem, `photoStem(_:)` or a key of `mediaFiles(_:)`, to the
+        /// downloaded file name.
+        public init(_ listing: ReviewListing, photos: [String: String], media: [String: String], mapsURL: URL?) {
             schema = Self.schemaName
             location = listing.location.raw
             mapsUri = mapsURL?.absoluteString
@@ -46,19 +59,27 @@ public extension GoogleBusinessProfile {
             totalReviewCount = listing.totalReviewCount
             reviews = listing.reviews
                 .map { review in
-                    Entry(
+                    let attached = review.photos.enumerated().compactMap { index, photo -> Photo? in
+                        let stem = Self.mediaStem(review, index)
+                        guard let file = media[stem], let small = media["\(stem)-small"] else {
+                            return nil
+                        }
+                        return Photo(file: file, small: small, label: photo.label)
+                    }
+                    return Entry(
                         name: review.name.raw,
                         reviewer: .init(
                             displayName: review.reviewer.displayName,
                             isAnonymous: review.reviewer.isAnonymous,
-                            photo: review.reviewer.photoURL.flatMap { photos[$0] },
+                            photo: review.reviewer.photoURL.flatMap { photos[Self.photoStem($0)] },
                             photoUrl: review.reviewer.photoURL?.absoluteString
                         ),
                         rating: review.rating,
                         comment: review.comment,
                         createTime: review.createTime,
                         updateTime: review.updateTime,
-                        reply: review.reply
+                        reply: review.reply,
+                        photos: attached.isEmpty ? nil : attached
                     )
                 }
                 .sorted { ($0.createTime, $1.name) > ($1.createTime, $0.name) }
@@ -69,6 +90,39 @@ public extension GoogleBusinessProfile {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
             return try encoder.encode(self) + Data("\n".utf8)
+        }
+
+        /// What every file of an attached photo starts with.
+        public static let mediaPrefix = "review-"
+
+        /// Stem → URL of every photo attached to a review, in two sizes:
+        /// `review-<hash>-<n>` (1200 px at most) and `…-small` (720 px). The
+        /// hash covers the review's name and update time, so an edited
+        /// review gets new files, whatever URLs Google issues.
+        public static func mediaFiles(_ listing: ReviewListing) -> [String: URL] {
+            var files: [String: URL] = [:]
+            for review in listing.reviews {
+                for (index, photo) in review.photos.enumerated() {
+                    let stem = mediaStem(review, index)
+                    files[stem] = sized(photo.url, 1200)
+                    files["\(stem)-small"] = sized(photo.url, 720)
+                }
+            }
+            return files
+        }
+
+        private static func mediaStem(_ review: Review, _ index: Int) -> String {
+            "\(mediaPrefix)\(fnv1a("\(review.name.raw) \(review.updateTime)"))-\(index + 1)"
+        }
+
+        /// Google's image host takes the size after `=` (never enlarging);
+        /// any other URL is left as it is.
+        private static func sized(_ url: URL, _ side: Int) -> URL {
+            guard url.host?.hasSuffix(".googleusercontent.com") == true else {
+                return url
+            }
+            let base = url.absoluteString.prefix { $0 != "=" }
+            return URL(string: "\(base)=w\(side)-h\(side)-k-no") ?? url
         }
 
         /// The stable file stem for a reviewer photo URL: the account token

@@ -120,6 +120,13 @@ public extension GoogleBusinessProfile {
         public let updateTime: String?
     }
 
+    /// A photo the reviewer attached. Videos are not kept.
+    struct ReviewPhoto: Sendable, Hashable {
+        public let url: URL
+        /// The reviewer's own label, when they gave one.
+        public let label: String?
+    }
+
     struct Review: Sendable, Hashable {
         public let name: ReviewName
         public let reviewer: Reviewer
@@ -131,6 +138,8 @@ public extension GoogleBusinessProfile {
         public let createTime: String
         public let updateTime: String
         public let reply: ReviewReply?
+        /// In Google's order; empty when the review has none.
+        public let photos: [ReviewPhoto]
     }
 
     /// Every review of a location, with Google's own count to check against.

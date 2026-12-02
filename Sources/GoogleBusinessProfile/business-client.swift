@@ -148,6 +148,20 @@ struct ReviewsResponse: Decodable, Sendable {
         let createTime: String?
         let updateTime: String?
         let reviewReply: Reply?
+        let reviewMediaItems: [MediaItem]?
+
+        struct MediaItem: Decodable, Sendable {
+            let thumbnailUrl: String?
+            let thumbnailLabel: String?
+            let videoUrl: String?
+
+            var photo: GoogleBusinessProfile.ReviewPhoto? {
+                guard videoUrl == nil, let url = thumbnailUrl.flatMap(URL.init(string:)), url.scheme == "https" else {
+                    return nil
+                }
+                return .init(url: url, label: thumbnailLabel.flatMap { $0.isEmpty ? nil : $0 })
+            }
+        }
 
         func review() throws -> GoogleBusinessProfile.Review {
             guard let name, let parsed = try? GoogleBusinessProfile.ReviewName(name),
@@ -169,7 +183,8 @@ struct ReviewsResponse: Decodable, Sendable {
                 updateTime: updateTime,
                 reply: reviewReply.flatMap { reply in
                     reply.comment.map { GoogleBusinessProfile.ReviewReply(comment: $0, updateTime: reply.updateTime) }
-                }
+                },
+                photos: (reviewMediaItems ?? []).compactMap(\.photo)
             )
         }
     }

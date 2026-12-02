@@ -77,7 +77,7 @@ enum BusinessTests {
                 if query.contains("pageToken=next") {
                     return (200, #"{"reviews":[\#(review("r2", time: "2024-01-01T10:00:00Z", photo: "/a-/ALV-UjBBB=s120", stars: "FOUR", comment: "Fine."))]}"#, [:])
                 }
-                return (200, #"{"reviews":[\#(review("r1", time: "2025-01-01T10:00:00Z", photo: "/a/ACg8ocAAA=s120", stars: "FIVE", comment: "Goed.\n\n(Translated by Google)\nGood."))],"averageRating":4.5,"totalReviewCount":2,"nextPageToken":"next"}"#, [:])
+                return (200, #"{"reviews":[\#(review("r1", time: "2025-01-01T10:00:00Z", photo: "/a/ACg8ocAAA=s120", stars: "FIVE", comment: "Goed.\n\n(Translated by Google)\nGood.", media: #","reviewMediaItems":[{"thumbnailUrl":"https://lh3.googleusercontent.com/x/AAA=k-no","thumbnailLabel":"Rex"},{"thumbnailUrl":"https://lh3.googleusercontent.com/x/BBB=k-no","videoUrl":"https://video.example.com/1"}]"#))],"averageRating":4.5,"totalReviewCount":2,"nextPageToken":"next"}"#, [:])
             default:
                 return (404, #"{"error":{"status":"NOT_FOUND"}}"#, [:])
             }
@@ -100,12 +100,23 @@ enum BusinessTests {
         try Expect.equal(listing.reviews[0].comment?.translation, "Good.", "Comment split")
 
         let photos = Dictionary(uniqueKeysWithValues: listing.reviews.compactMap(\.reviewer.photoURL).map {
-            ($0, GoogleBusinessProfile.ReviewSnapshot.photoStem($0) + ".png")
+            (GoogleBusinessProfile.ReviewSnapshot.photoStem($0), GoogleBusinessProfile.ReviewSnapshot.photoStem($0) + ".png")
         })
-        let snapshot = GoogleBusinessProfile.ReviewSnapshot(listing, photos: photos, mapsURL: place?.mapsURL)
+        let wanted = GoogleBusinessProfile.ReviewSnapshot.mediaFiles(listing)
+        try Expect.equal(wanted.count, 2, "One photo in two sizes; the video is left out")
+        try Expect.true(wanted.keys.allSatisfy { $0.hasPrefix("review-") }, "Media names")
+        try Expect.equal(
+            Set(wanted.values.map(\.absoluteString)),
+            ["https://lh3.googleusercontent.com/x/AAA=w1200-h1200-k-no", "https://lh3.googleusercontent.com/x/AAA=w720-h720-k-no"],
+            "Media sizes"
+        )
+        let snapshot = GoogleBusinessProfile.ReviewSnapshot(listing, photos: photos, media: wanted.mapValues { _ in "x.jpg" }, mapsURL: place?.mapsURL)
         try Expect.equal(snapshot.mapsUri, "https://maps.example.com/?cid=1", "Maps link in the snapshot")
         try Expect.equal(snapshot.schema, "google.gbp.reviews/1", "Schema")
         try Expect.equal(snapshot.reviews.map(\.reviewer.photo), ["ACg8ocAAA.png", "ALV-UjBBB.png"], "Photos by stable name, newest first")
+
+        try Expect.equal(snapshot.reviews[0].photos?.map(\.label), ["Rex"], "Attached photo with its label")
+        try Expect.true(snapshot.reviews[1].photos == nil, "No photos, no field")
 
         let encoded = try snapshot.encoded()
         try Expect.equal(encoded, try snapshot.encoded(), "Stable bytes")
@@ -116,8 +127,8 @@ enum BusinessTests {
         try Expect.true(!short.isComplete, "A missing review is detected")
     }
 
-    private static func review(_ id: String, time: String, photo: String, stars: String, comment: String) -> String {
+    private static func review(_ id: String, time: String, photo: String, stars: String, comment: String, media: String = "") -> String {
         let escaped = comment.replacingOccurrences(of: "\n", with: "\\n")
-        return #"{"name":"accounts/111/locations/222/reviews/\#(id)","reviewer":{"displayName":"Reviewer \#(id)","profilePhotoUrl":"https://lh3.example.com\#(photo)"},"starRating":"\#(stars)","comment":"\#(escaped)","createTime":"\#(time)","updateTime":"\#(time)"}"#
+        return #"{"name":"accounts/111/locations/222/reviews/\#(id)","reviewer":{"displayName":"Reviewer \#(id)","profilePhotoUrl":"https://lh3.example.com\#(photo)"},"starRating":"\#(stars)","comment":"\#(escaped)","createTime":"\#(time)","updateTime":"\#(time)"\#(media)}"#
     }
 }

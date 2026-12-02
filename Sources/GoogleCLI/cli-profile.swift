@@ -14,6 +14,7 @@ enum CLIFailure: Error, LocalizedError {
     case noProperty(String)
     case partiallyApplied(Int)
     case invalidSwitch(String)
+    case tooLong(String, Int)
     case incompleteReviews(fetched: Int, total: Int)
     case unknownScope(String)
     case invalidExternalID(String)
@@ -27,6 +28,8 @@ enum CLIFailure: Error, LocalizedError {
             return "No Google profile '\(name)'. Configured: \(known.isEmpty ? "none" : known.joined(separator: ", "))."
         case .noLocation(let profile):
             return "No location for profile '\(profile)'. Pass --location, or set .business = .{ .location = \"accounts/…/locations/…\" } on the profile (`google gbp locations` lists them)."
+        case .tooLong(let text, let limit):
+            return "'\(text)' is \(text.count) characters; Google allows \(limit)."
         case .invalidSwitch(let value):
             return "Expected on or off, got '\(value)'."
         case .partiallyApplied(let count):

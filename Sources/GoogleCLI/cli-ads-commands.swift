@@ -7,7 +7,7 @@ enum AdsCommand: ArgumentCommand {
     static let name = "ads"
 
     static var children: [ArgumentCommandType] {
-        [AdsCustomersCommand.self, AdsLinkCommand.self, AdsQueryCommand.self, AdsConversionActionCommand.self, AdsCampaignCommand.self, AdsNegativeKeywordsCommand.self]
+        [AdsCustomersCommand.self, AdsLinkCommand.self, AdsQueryCommand.self, AdsConversionActionCommand.self, AdsCampaignCommand.self, AdsNegativeKeywordsCommand.self, AdsKeywordCommand.self, AdsNetworkCommand.self, AdsAssetsCommand.self]
     }
 
     static func components() throws -> [CommandComponentLowerable] {
@@ -297,5 +297,226 @@ enum AdsNegativeKeywordsCommand: RunnableArgumentCommand {
         }
         try await ads.addNegativeKeywords(missing, toCampaign: found.resource, in: customer)
         print("applied: \(missing.count) added.")
+    }
+}
+
+private func gaqlString(_ text: String) -> String {
+    text.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
+}
+
+enum AdsKeywordCommand: RunnableArgumentCommand {
+    static let name = "keyword"
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("Pause or enable a keyword by its text in a campaign (every ad group and match type with that exact text, unless --match-type narrows it). Prints the plan; --apply changes it."),
+            arg("text", as: String.self, help: "The keyword text."),
+            opt("campaign", as: String.self, arity: .required, help: "The campaign's name."),
+            opt("customer", as: String.self, arity: .required, help: "The account, e.g. 123-456-7890."),
+            opt("status", as: String.self, arity: .required, help: "paused or enabled."),
+            opt("match-type", as: String.self, help: "broad, phrase or exact."),
+            flag("apply", negation: .none, help: "Make the change."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let customer = try GoogleAds.CustomerID(try invocation.require("customer", as: String.self))
+        let text = try invocation.require("text", as: String.self)
+        let campaign = try invocation.require("campaign", as: String.self)
+        let status = try invocation.require("status", as: String.self).uppercased()
+        guard ["PAUSED", "ENABLED"].contains(status) else { throw CLIFailure.invalidSwitch(status) }
+        var query = "SELECT ad_group.name, ad_group_criterion.resource_name, ad_group_criterion.status, ad_group_criterion.keyword.match_type FROM ad_group_criterion WHERE campaign.name = '\(gaqlString(campaign))' AND ad_group_criterion.keyword.text = '\(gaqlString(text))' AND ad_group_criterion.status != REMOVED"
+        if let match = try invocation.value("match-type", as: String.self) {
+            guard ["broad", "phrase", "exact"].contains(match.lowercased()) else { throw CLIFailure.invalidSwitch(match) }
+            query += " AND ad_group_criterion.keyword.match_type = \(match.uppercased())"
+        }
+        let ads = try await adsClient(invocation)
+        let rows = try await ads.search(query, in: customer)
+        guard !rows.isEmpty else {
+            print("No keyword '\(text)' in campaign '\(campaign)'.")
+            return
+        }
+        var changes: [String] = []
+        for row in rows {
+            let current = row["adGroupCriterion"]?["status"]?.string ?? "?"
+            let match = row["adGroupCriterion"]?["keyword"]?["matchType"]?.string ?? "?"
+            print("keyword   \(row["adGroup"]?["name"]?.string ?? "?") | \(text) [\(match.lowercased())]: \(current) -> \(status)")
+            if current != status, let resource = row["adGroupCriterion"]?["resourceName"]?.string {
+                changes.append(resource)
+            }
+        }
+        guard !changes.isEmpty else {
+            print("nothing to change.")
+            return
+        }
+        guard try invocation.flag("apply") else {
+            print("plan only; run again with --apply.")
+            return
+        }
+        for resource in changes {
+            try await ads.update("adGroupCriteria", resourceName: resource, fields: ["status": .string(status)], in: customer)
+        }
+        print("applied: \(changes.count) changed.")
+    }
+}
+
+enum AdsNetworkCommand: RunnableArgumentCommand {
+    static let name = "network"
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("Switch a search campaign's Display network or search partners on or off. Prints the plan; --apply changes it."),
+            arg("campaign", as: String.self, help: "The campaign's name."),
+            opt("customer", as: String.self, arity: .required, help: "The account, e.g. 123-456-7890."),
+            opt("display", as: String.self, help: "on or off."),
+            opt("partners", as: String.self, help: "on or off (Google search partners)."),
+            flag("apply", negation: .none, help: "Make the change."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let customer = try GoogleAds.CustomerID(try invocation.require("customer", as: String.self))
+        let name = try invocation.require("campaign", as: String.self)
+        let ads = try await adsClient(invocation)
+        let rows = try await ads.search(
+            "SELECT campaign.resource_name, campaign.network_settings.target_content_network, campaign.network_settings.target_partner_search_network, campaign.network_settings.target_search_network FROM campaign WHERE campaign.name = '\(gaqlString(name))' AND campaign.status != REMOVED",
+            in: customer
+        )
+        guard rows.count == 1, let campaign = rows.first?["campaign"], let resource = campaign["resourceName"]?.string else {
+            print(rows.isEmpty ? "No campaign named '\(name)'." : "\(rows.count) campaigns are named '\(name)'.")
+            return
+        }
+        func flag(_ option: ParamName) throws -> Bool? {
+            try invocation.value(option, as: String.self).map { value in
+                switch value.lowercased() {
+                case "on": return true
+                case "off": return false
+                default: throw CLIFailure.invalidSwitch(value)
+                }
+            }
+        }
+        var settings: [String: Google.JSON] = [:]
+        var mask: [String] = []
+        let current = campaign["networkSettings"]
+        if let display = try flag("display") {
+            print("display   \((current?["targetContentNetwork"]?.bool ?? false) ? "on" : "off") -> \(display ? "on" : "off")")
+            if (current?["targetContentNetwork"]?.bool ?? false) != display {
+                settings["targetContentNetwork"] = .bool(display)
+                mask.append("networkSettings.targetContentNetwork")
+            }
+        }
+        if let partners = try flag("partners") {
+            // The search network setting is Google's name for search partners.
+            print("partners  \((current?["targetSearchNetwork"]?.bool ?? false) ? "on" : "off") -> \(partners ? "on" : "off")")
+            if (current?["targetSearchNetwork"]?.bool ?? false) != partners {
+                settings["targetSearchNetwork"] = .bool(partners)
+                mask.append("networkSettings.targetSearchNetwork")
+            }
+        }
+        guard !mask.isEmpty else {
+            print("nothing to change.")
+            return
+        }
+        guard try invocation.flag("apply") else {
+            print("plan only; run again with --apply.")
+            return
+        }
+        try await ads.update("campaigns", resourceName: resource, fields: ["networkSettings": .object(settings)], mask: mask.joined(separator: ","), in: customer)
+        print("applied.")
+    }
+}
+
+/// Callouts, a structured snippet, a call asset and sitelinks for a campaign.
+enum AdsAssetsCommand: RunnableArgumentCommand {
+    static let name = "assets"
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("Show a campaign's assets (and the account-wide ones); with --callout/--snippet/--call/--sitelink, create the missing ones and attach them to the campaign. Prints the plan; --apply does it."),
+            arg("campaign", as: String.self, help: "The campaign's name."),
+            opt("customer", as: String.self, arity: .required, help: "The account, e.g. 123-456-7890."),
+            opt("callouts", as: String.self, help: "Semicolon-separated callout texts (max 25 characters each)."),
+            opt("snippet", as: String.self, help: "Header:value,value,value (header in English, e.g. Service catalog; at least 3 values, max 25 characters each)."),
+            opt("call", as: String.self, help: "A phone number, e.g. 0612345678 (country NL)."),
+            opt("sitelinks", as: String.self, help: "Semicolon-separated text|https-url|line 1|line 2 (text max 25, lines max 35)."),
+            flag("apply", negation: .none, help: "Create and attach them."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let customer = try GoogleAds.CustomerID(try invocation.require("customer", as: String.self))
+        let name = try invocation.require("campaign", as: String.self)
+        let ads = try await adsClient(invocation)
+        let campaigns = try await ads.search("SELECT campaign.resource_name FROM campaign WHERE campaign.name = '\(gaqlString(name))' AND campaign.status != REMOVED", in: customer)
+        guard campaigns.count == 1, let campaign = campaigns.first?["campaign"]?["resourceName"]?.string else {
+            print(campaigns.isEmpty ? "No campaign named '\(name)'." : "\(campaigns.count) campaigns are named '\(name)'.")
+            return
+        }
+        let existing = try await ads.search(
+            "SELECT campaign.resource_name, campaign.status, campaign_asset.field_type, asset.callout_asset.callout_text, asset.sitelink_asset.link_text, asset.call_asset.phone_number, asset.structured_snippet_asset.header, asset.structured_snippet_asset.values FROM campaign_asset WHERE campaign.resource_name = '\(campaign)' AND campaign_asset.status != REMOVED",
+            in: customer
+        )
+        var have: Set<String> = []
+        for row in existing {
+            let asset = row["asset"]
+            let text = asset?["calloutAsset"]?["calloutText"]?.string ?? asset?["sitelinkAsset"]?["linkText"]?.string
+                ?? asset?["callAsset"]?["phoneNumber"]?.string ?? asset?["structuredSnippetAsset"]?["header"]?.string ?? ""
+            let type = row["campaignAsset"]?["fieldType"]?.string ?? "?"
+            print("existing  \(type.lowercased()): \(text)")
+            have.insert("\(type)|\(text)")
+        }
+
+        var planned: [(fieldType: String, asset: Google.JSON, label: String)] = []
+        for text in (try invocation.value("callouts", as: String.self) ?? "").split(separator: ";").map({ $0.trimmingCharacters(in: .whitespaces) }).filter({ !$0.isEmpty }) {
+            guard text.count <= 25 else { throw CLIFailure.tooLong(text, 25) }
+            if !have.contains("CALLOUT|\(text)") {
+                planned.append(("CALLOUT", .object(["calloutAsset": .object(["calloutText": .string(text)])]), "callout: \(text)"))
+            }
+        }
+        if let snippet = try invocation.value("snippet", as: String.self) {
+            let parts = snippet.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard parts.count == 2 else { throw CLIFailure.invalidSwitch(snippet) }
+            let values = parts[1].split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            guard values.count >= 3 else { throw CLIFailure.invalidSwitch(snippet) }
+            for value in values where value.count > 25 { throw CLIFailure.tooLong(value, 25) }
+            if !have.contains("STRUCTURED_SNIPPET|\(parts[0])") {
+                planned.append(("STRUCTURED_SNIPPET", .object(["structuredSnippetAsset": .object([
+                    "header": .string(parts[0]),
+                    "values": .array(values.map { .string($0) }),
+                ])]), "snippet: \(parts[0]): \(values.joined(separator: ", "))"))
+            }
+        }
+        if let phone = try invocation.value("call", as: String.self) {
+            if !have.contains(where: { $0.hasPrefix("CALL|") }) {
+                planned.append(("CALL", .object(["callAsset": .object(["countryCode": .string("NL"), "phoneNumber": .string(phone)])]), "call: \(phone)"))
+            }
+        }
+        for spec in (try invocation.value("sitelinks", as: String.self) ?? "").split(separator: ";").map({ $0.trimmingCharacters(in: .whitespaces) }).filter({ !$0.isEmpty }) {
+            let fields = spec.split(separator: "|", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespaces) }
+            guard fields.count == 4, fields[1].hasPrefix("https://") else { throw CLIFailure.invalidSwitch(spec) }
+            guard fields[0].count <= 25 else { throw CLIFailure.tooLong(fields[0], 25) }
+            for line in fields[2...3] where line.count > 35 { throw CLIFailure.tooLong(line, 35) }
+            if !have.contains("SITELINK|\(fields[0])") {
+                planned.append(("SITELINK", .object([
+                    "sitelinkAsset": .object(["linkText": .string(fields[0]), "description1": .string(fields[2]), "description2": .string(fields[3])]),
+                    "finalUrls": .array([.string(fields[1])]),
+                ]), "sitelink: \(fields[0]) -> \(fields[1])"))
+            }
+        }
+        for item in planned { print("add       \(item.label)") }
+        guard !planned.isEmpty else {
+            print("nothing to add.")
+            return
+        }
+        guard try invocation.flag("apply") else {
+            print("plan only; run again with --apply.")
+            return
+        }
+        let assets = try await ads.create("assets", planned.map(\.asset), in: customer)
+        guard assets.count == planned.count else { throw Google.Failure.invalidResponse }
+        _ = try await ads.create("campaignAssets", zip(assets, planned).map { asset, item in
+            .object(["campaign": .string(campaign), "asset": .string(asset), "fieldType": .string(item.fieldType)])
+        }, in: customer)
+        print("applied: \(planned.count) assets created and attached.")
     }
 }

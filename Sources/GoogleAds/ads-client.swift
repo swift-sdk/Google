@@ -168,7 +168,7 @@ public extension GoogleAds {
         /// Updates one resource through its service (`conversionActions`, `campaigns`, …):
         /// only the fields in `update`, named in the update mask.
         @discardableResult
-        public func update(_ service: String, resourceName: String, fields: [String: Row], in customer: CustomerID) async throws -> Row {
+        public func update(_ service: String, resourceName: String, fields: [String: Row], mask: String? = nil, in customer: CustomerID) async throws -> Row {
             guard service.allSatisfy(\.isLetter),
                   resourceName.hasPrefix("\(customer.resourceName)/\(service)/"),
                   !resourceName.contains("..")
@@ -177,7 +177,8 @@ public extension GoogleAds {
             }
             var update = fields
             update["resourceName"] = .string(resourceName)
-            let mask = fields.keys.sorted().joined(separator: ",")
+            // Nested fields need an explicit mask (`networkSettings.targetContentNetwork`).
+            let mask = mask ?? fields.keys.sorted().joined(separator: ",")
             let body: Row = .object(["operations": .array([.object([
                 "update": .object(update),
                 "updateMask": .string(mask),
@@ -196,6 +197,16 @@ public extension GoogleAds {
             }
             let body: Row = .object(["operations": .array([.object(["remove": .string(resourceName)])])])
             _ = try await mutate("/\(customer.resourceName)/\(service):mutate", body: body, login: customer)
+        }
+
+        /// Creates resources through a service and returns their resource names, in order.
+        public func create(_ service: String, _ objects: [Row], in customer: CustomerID) async throws -> [String] {
+            guard service.allSatisfy(\.isLetter), !objects.isEmpty else {
+                throw Google.Failure.invalidResponse
+            }
+            let body: Row = .object(["operations": .array(objects.map { .object(["create": $0]) })])
+            let response = try await mutate("/\(customer.resourceName)/\(service):mutate", body: body, login: customer)
+            return (response["results"]?.array ?? []).compactMap { $0["resourceName"]?.string }
         }
 
         /// Adds negative keywords to a campaign (phrase match: blocks any search containing the phrase).

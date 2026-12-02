@@ -2,12 +2,13 @@ import Arguments
 import Foundation
 import Google
 import GoogleAds
+import Readers
 
 enum AdsCommand: ArgumentCommand {
     static let name = "ads"
 
     static var children: [ArgumentCommandType] {
-        [AdsCustomersCommand.self, AdsLinkCommand.self, AdsQueryCommand.self, AdsConversionActionCommand.self, AdsCampaignCommand.self, AdsNegativeKeywordsCommand.self, AdsKeywordCommand.self, AdsNetworkCommand.self, AdsAssetsCommand.self]
+        [AdsCustomersCommand.self, AdsLinkCommand.self, AdsQueryCommand.self, AdsConversionActionCommand.self, AdsCampaignCommand.self, AdsNegativeKeywordsCommand.self, AdsKeywordCommand.self, AdsNetworkCommand.self, AdsAssetsCommand.self, AdsResponsiveSearchAdCommand.self, AdsAdGroupCommand.self, AdsAdGroupKeywordsCommand.self, AdsAdCommand.self]
     }
 
     static func components() throws -> [CommandComponentLowerable] {
@@ -518,5 +519,261 @@ enum AdsAssetsCommand: RunnableArgumentCommand {
             .object(["campaign": .string(campaign), "asset": .string(asset), "fieldType": .string(item.fieldType)])
         }, in: customer)
         print("applied: \(planned.count) assets created and attached.")
+    }
+}
+
+/// The ad group named `name` in `campaign`: resource name and status.
+private func adGroup(_ name: String, campaign: String, in customer: GoogleAds.CustomerID, ads: GoogleAds.Client) async throws -> (resource: String, status: String)? {
+    let rows = try await ads.search(
+        "SELECT ad_group.resource_name, ad_group.status FROM ad_group WHERE campaign.name = '\(gaqlString(campaign))' AND ad_group.name = '\(gaqlString(name))' AND ad_group.status != REMOVED",
+        in: customer
+    )
+    guard rows.count == 1, let resource = rows[0]["adGroup"]?["resourceName"]?.string else {
+        print(rows.isEmpty ? "No ad group '\(name)' in '\(campaign)'." : "\(rows.count) ad groups are named '\(name)'.")
+        return nil
+    }
+    return (resource, rows[0]["adGroup"]?["status"]?.string ?? "?")
+}
+
+enum AdsResponsiveSearchAdCommand: ArgumentCommand {
+    static let name = "rsa"
+
+    static var children: [ArgumentCommandType] {
+        [AdsResponsiveSearchAdCreateCommand.self]
+    }
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [about("Responsive search ads.")]
+    }
+}
+
+enum AdsResponsiveSearchAdCreateCommand: RunnableArgumentCommand {
+    static let name = "create"
+
+    struct File: Decodable {
+        struct Ad: Decodable {
+            let adGroup: String
+            let finalUrl: String
+            let path1: String?
+            let path2: String?
+            let headlines: [String]
+            let descriptions: [String]
+        }
+
+        let campaign: String
+        let customer: String
+        let ads: [Ad]
+    }
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("Create responsive search ads from a JSON file ({campaign, customer, ads: [{adGroup, finalUrl, path1, path2, headlines, descriptions}]}; other fields are ignored). Checks Google's limits first (3-15 headlines of at most 30 characters, 2-4 descriptions of at most 90, paths of at most 15, https URL). Prints the plan; --apply creates them, enabled, beside the existing ads."),
+            opt("file", as: String.self, arity: .required, help: "The JSON file."),
+            flag("apply", negation: .none, help: "Create the ads."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let path = try invocation.require("file", as: String.self)
+        let file = try JSONDecoder().decode(File.self, from: DataFileReader(URL(fileURLWithPath: (path as NSString).expandingTildeInPath)).read().data)
+        let customer = try GoogleAds.CustomerID(file.customer)
+        for ad in file.ads {
+            guard (3...15).contains(ad.headlines.count), (2...4).contains(ad.descriptions.count), ad.finalUrl.hasPrefix("https://") else {
+                throw CLIFailure.invalidSwitch("ad for \(ad.adGroup)")
+            }
+            for text in ad.headlines where text.count > 30 { throw CLIFailure.tooLong(text, 30) }
+            for text in ad.descriptions where text.count > 90 { throw CLIFailure.tooLong(text, 90) }
+            for text in [ad.path1, ad.path2].compactMap({ $0 }) where text.count > 15 { throw CLIFailure.tooLong(text, 15) }
+        }
+        let ads = try await adsClient(invocation)
+        var planned: [(group: String, ad: File.Ad)] = []
+        for ad in file.ads {
+            guard let group = try await adGroup(ad.adGroup, campaign: file.campaign, in: customer, ads: ads) else { return }
+            print("create    \(ad.adGroup) (\(group.status.lowercased())): \(ad.headlines.count) headlines, \(ad.descriptions.count) descriptions -> \(ad.finalUrl)")
+            planned.append((group.resource, ad))
+        }
+        guard try invocation.flag("apply") else {
+            print("plan only; run again with --apply.")
+            return
+        }
+        let created = try await ads.create("adGroupAds", planned.map { item -> Google.JSON in
+            var rsa: [String: Google.JSON] = [
+                "headlines": .array(item.ad.headlines.map { .object(["text": .string($0)]) }),
+                "descriptions": .array(item.ad.descriptions.map { .object(["text": .string($0)]) }),
+            ]
+            if let path1 = item.ad.path1 { rsa["path1"] = .string(path1) }
+            if let path2 = item.ad.path2 { rsa["path2"] = .string(path2) }
+            return .object([
+                "adGroup": .string(item.group),
+                "status": .string("ENABLED"),
+                "ad": .object(["finalUrls": .array([.string(item.ad.finalUrl)]), "responsiveSearchAd": .object(rsa)]),
+            ])
+        }, in: customer)
+        for name in created { print("created   \(name)") }
+        print("applied: \(created.count) ads created; Google reviews them before they serve.")
+    }
+}
+
+enum AdsAdGroupCommand: RunnableArgumentCommand {
+    static let name = "ad-group"
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("Pause or enable an ad group. Prints the plan; --apply changes it."),
+            arg("name", as: String.self, help: "The ad group's name."),
+            opt("campaign", as: String.self, arity: .required, help: "The campaign's name."),
+            opt("customer", as: String.self, arity: .required, help: "The account, e.g. 123-456-7890."),
+            opt("status", as: String.self, arity: .required, help: "paused or enabled."),
+            flag("apply", negation: .none, help: "Make the change."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let customer = try GoogleAds.CustomerID(try invocation.require("customer", as: String.self))
+        let status = try invocation.require("status", as: String.self).uppercased()
+        guard ["PAUSED", "ENABLED"].contains(status) else { throw CLIFailure.invalidSwitch(status) }
+        let ads = try await adsClient(invocation)
+        let name = try invocation.require("name", as: String.self)
+        guard let group = try await adGroup(name, campaign: try invocation.require("campaign", as: String.self), in: customer, ads: ads) else { return }
+        print("ad group  \(name): \(group.status) -> \(status)")
+        guard group.status != status else {
+            print("nothing to change.")
+            return
+        }
+        guard try invocation.flag("apply") else {
+            print("plan only; run again with --apply.")
+            return
+        }
+        try await ads.update("adGroups", resourceName: group.resource, fields: ["status": .string(status)], in: customer)
+        print("applied.")
+    }
+}
+
+enum AdsAdGroupKeywordsCommand: RunnableArgumentCommand {
+    static let name = "keywords"
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("Set an ad group's keywords: add phrase keywords and negative phrases, and with --pause-others pause every other keyword in it. Prints the plan; --apply does it."),
+            arg("ad-group", as: String.self, help: "The ad group's name."),
+            opt("campaign", as: String.self, arity: .required, help: "The campaign's name."),
+            opt("customer", as: String.self, arity: .required, help: "The account, e.g. 123-456-7890."),
+            opt("phrase", as: String.self, help: "Semicolon-separated phrase-match keywords to have enabled."),
+            opt("negative", as: String.self, help: "Semicolon-separated negative phrases for this ad group."),
+            flag("pause-others", negation: .none, help: "Pause enabled keywords not in --phrase."),
+            flag("apply", negation: .none, help: "Make the changes."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let customer = try GoogleAds.CustomerID(try invocation.require("customer", as: String.self))
+        let ads = try await adsClient(invocation)
+        let name = try invocation.require("ad-group", as: String.self)
+        guard let group = try await adGroup(name, campaign: try invocation.require("campaign", as: String.self), in: customer, ads: ads) else { return }
+        func list(_ option: ParamName) throws -> [String] {
+            (try invocation.value(option, as: String.self) ?? "").split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        }
+        let phrases = try list("phrase")
+        let negatives = try list("negative")
+        let rows = try await ads.search(
+            "SELECT ad_group_criterion.resource_name, ad_group_criterion.keyword.text, ad_group_criterion.keyword.match_type, ad_group_criterion.status, ad_group_criterion.negative FROM ad_group_criterion WHERE ad_group.resource_name = '\(group.resource)' AND ad_group_criterion.type = KEYWORD AND ad_group_criterion.status != REMOVED",
+            in: customer
+        )
+        struct Keyword { let resource: String; let text: String; let match: String; let status: String; let negative: Bool }
+        let keywords: [Keyword] = rows.compactMap { row in
+            guard let c = row["adGroupCriterion"], let resource = c["resourceName"]?.string, let text = c["keyword"]?["text"]?.string else { return nil }
+            return Keyword(resource: resource, text: text.lowercased(), match: c["keyword"]?["matchType"]?.string ?? "", status: c["status"]?.string ?? "", negative: c["negative"]?.bool ?? false)
+        }
+        let positive = keywords.filter { !$0.negative }
+        let addPhrases = phrases.filter { p in !positive.contains { $0.text == p.lowercased() && $0.match == "PHRASE" } }
+        let enablePhrases = positive.filter { k in k.match == "PHRASE" && k.status == "PAUSED" && phrases.map { $0.lowercased() }.contains(k.text) }
+        let addNegatives = negatives.filter { n in !keywords.contains { $0.negative && $0.text == n.lowercased() } }
+        let pause = try invocation.flag("pause-others")
+            ? positive.filter { k in k.status == "ENABLED" && !(k.match == "PHRASE" && phrases.map { $0.lowercased() }.contains(k.text)) }
+            : []
+        print("ad group  \(name): \(positive.filter { $0.status == "ENABLED" }.count) enabled keywords now")
+        for p in addPhrases { print("add       \"\(p)\" (phrase)") }
+        for k in enablePhrases { print("enable    \"\(k.text)\" (phrase)") }
+        for n in addNegatives { print("negative  \"\(n)\" (phrase)") }
+        if !pause.isEmpty { print("pause     \(pause.count) other keywords (\(pause.prefix(5).map(\.text).joined(separator: ", "))\(pause.count > 5 ? ", …" : ""))") }
+        guard !(addPhrases.isEmpty && enablePhrases.isEmpty && addNegatives.isEmpty && pause.isEmpty) else {
+            print("nothing to change.")
+            return
+        }
+        guard try invocation.flag("apply") else {
+            print("plan only; run again with --apply.")
+            return
+        }
+        let creates: [Google.JSON] = addPhrases.map { p in
+            .object(["adGroup": .string(group.resource), "status": .string("ENABLED"), "keyword": .object(["text": .string(p), "matchType": .string("PHRASE")])])
+        } + addNegatives.map { n in
+            .object(["adGroup": .string(group.resource), "negative": .bool(true), "keyword": .object(["text": .string(n), "matchType": .string("PHRASE")])])
+        }
+        if !creates.isEmpty {
+            _ = try await ads.create("adGroupCriteria", creates, in: customer)
+        }
+        for k in enablePhrases {
+            try await ads.update("adGroupCriteria", resourceName: k.resource, fields: ["status": .string("ENABLED")], in: customer)
+        }
+        for k in pause {
+            try await ads.update("adGroupCriteria", resourceName: k.resource, fields: ["status": .string("PAUSED")], in: customer)
+        }
+        print("applied: \(addPhrases.count) added, \(enablePhrases.count) enabled, \(addNegatives.count) negatives, \(pause.count) paused.")
+    }
+}
+
+enum AdsAdCommand: RunnableArgumentCommand {
+    static let name = "ad"
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("List an ad group's ads (id, status, strength, final URL), or pause/enable one by id. Prints the plan; --apply changes it."),
+            arg("ad-group", as: String.self, help: "The ad group's name."),
+            opt("campaign", as: String.self, arity: .required, help: "The campaign's name."),
+            opt("customer", as: String.self, arity: .required, help: "The account, e.g. 123-456-7890."),
+            opt("id", as: String.self, help: "The ad id to change."),
+            opt("status", as: String.self, help: "paused or enabled."),
+            flag("apply", negation: .none, help: "Make the change."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let customer = try GoogleAds.CustomerID(try invocation.require("customer", as: String.self))
+        let ads = try await adsClient(invocation)
+        let name = try invocation.require("ad-group", as: String.self)
+        guard let group = try await adGroup(name, campaign: try invocation.require("campaign", as: String.self), in: customer, ads: ads) else { return }
+        let rows = try await ads.search(
+            "SELECT ad_group_ad.resource_name, ad_group_ad.ad.id, ad_group_ad.status, ad_group_ad.ad_strength, ad_group_ad.policy_summary.approval_status, ad_group_ad.ad.final_urls FROM ad_group_ad WHERE ad_group.resource_name = '\(group.resource)' AND ad_group_ad.status != REMOVED",
+            in: customer
+        )
+        var target: (resource: String, status: String)?
+        let wantedID = try invocation.value("id", as: String.self)
+        for row in rows {
+            let ad = row["adGroupAd"]
+            let id = ad?["ad"]?["id"]?.string ?? ""
+            let urls = ad?["ad"]?["finalUrls"]?.array?.compactMap(\.string).joined(separator: " ") ?? ""
+            print("ad        \(id)  \(ad?["status"]?.string ?? "?")  \(ad?["adStrength"]?.string ?? "?")  \(ad?["policySummary"]?["approvalStatus"]?.string ?? "?")  \(urls)")
+            if id == wantedID, let resource = ad?["resourceName"]?.string {
+                target = (resource, ad?["status"]?.string ?? "?")
+            }
+        }
+        guard let wantedID else { return }
+        guard let target else {
+            print("No ad \(wantedID) in \(name).")
+            return
+        }
+        let status = try invocation.require("status", as: String.self).uppercased()
+        guard ["PAUSED", "ENABLED"].contains(status) else { throw CLIFailure.invalidSwitch(status) }
+        print("ad \(wantedID): \(target.status) -> \(status)")
+        guard target.status != status else {
+            print("nothing to change.")
+            return
+        }
+        guard try invocation.flag("apply") else {
+            print("plan only; run again with --apply.")
+            return
+        }
+        try await ads.update("adGroupAds", resourceName: target.resource, fields: ["status": .string(status)], in: customer)
+        print("applied.")
     }
 }

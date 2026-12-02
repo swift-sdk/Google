@@ -36,6 +36,10 @@ public extension Google {
         public static let analyticsReadonly = Self(unchecked: prefix + "analytics.readonly")
         public static let analyticsEdit = Self(unchecked: prefix + "analytics.edit")
         public static let webmastersReadonly = Self(unchecked: prefix + "webmasters.readonly")
+        public static let tagManagerReadonly = Self(unchecked: prefix + "tagmanager.readonly")
+        public static let tagManagerEditContainers = Self(unchecked: prefix + "tagmanager.edit.containers")
+        public static let tagManagerEditVersions = Self(unchecked: prefix + "tagmanager.edit.containerversions")
+        public static let tagManagerPublish = Self(unchecked: prefix + "tagmanager.publish")
 
         /// Short names for the CLI: `contacts`, `business`, `ads`, …
         public static let named: [String: Self] = [
@@ -46,6 +50,10 @@ public extension Google {
             "analytics": .analyticsReadonly,
             "analytics.edit": .analyticsEdit,
             "searchconsole": .webmastersReadonly,
+            "tagmanager": .tagManagerReadonly,
+            "tagmanager.edit": .tagManagerEditContainers,
+            "tagmanager.versions": .tagManagerEditVersions,
+            "tagmanager.publish": .tagManagerPublish,
         ]
 
         /// Whether a grant of this scope also allows `other`: a write scope

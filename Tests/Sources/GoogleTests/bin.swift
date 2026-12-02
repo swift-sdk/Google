@@ -100,5 +100,8 @@ enum GoogleTestSuite {
         Test("analytics-report-pages") {
             try await AnalyticsTests.reportPages()
         }
+        Test("analytics-key-event-plan") {
+            try AnalyticsTests.keyEventPlan()
+        }
     }
 }

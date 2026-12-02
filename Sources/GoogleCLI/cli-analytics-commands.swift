@@ -7,7 +7,7 @@ enum AnalyticsCommand: ArgumentCommand {
     static let name = "ga4"
 
     static var children: [ArgumentCommandType] {
-        [AnalyticsPropertiesCommand.self, AnalyticsReportCommand.self]
+        [AnalyticsPropertiesCommand.self, AnalyticsReportCommand.self, AnalyticsKeyEventsCommand.self]
     }
 
     static func components() throws -> [CommandComponentLowerable] {
@@ -63,14 +63,7 @@ enum AnalyticsReportCommand: RunnableArgumentCommand {
 
     static func run(_ invocation: ParsedInvocation) async throws {
         let profile = try Profile(invocation)
-        let property: GoogleAnalytics.PropertyName
-        if let given = try invocation.value("property", as: String.self) {
-            property = try GoogleAnalytics.PropertyName(id: given)
-        } else if let configured = profile.analyticsProperty {
-            property = configured
-        } else {
-            throw CLIFailure.noProperty(profile.name)
-        }
+        let property = try analyticsProperty(invocation, profile)
 
         func names(_ option: ParamName, _ fallback: String) throws -> [GoogleAnalytics.FieldName] {
             try (try invocation.value(option, as: String.self) ?? fallback)
@@ -137,5 +130,89 @@ enum AnalyticsReportCommand: RunnableArgumentCommand {
             return String(Int(double))
         }
         return String(format: "%.3f", double)
+    }
+}
+
+private func analyticsProperty(_ invocation: ParsedInvocation, _ profile: Profile) throws -> GoogleAnalytics.PropertyName {
+    if let given = try invocation.value("property", as: String.self) {
+        return try GoogleAnalytics.PropertyName(id: given)
+    }
+    guard let configured = profile.analyticsProperty else {
+        throw CLIFailure.noProperty(profile.name)
+    }
+    return configured
+}
+
+enum AnalyticsKeyEventsCommand: RunnableArgumentCommand {
+    static let name = "key-events"
+
+    static var children: [ArgumentCommandType] {
+        [AnalyticsKeyEventsSetCommand.self]
+    }
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("List the events GA4 counts as key events (conversions) on the property."),
+            opt("property", as: String.self, help: "A GA4 property id; the profile's .analytics.property when absent."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let profile = try Profile(invocation)
+        let property = try analyticsProperty(invocation, profile)
+        let admin = GoogleAnalytics.Admin(profile.client(try await profile.authorizer()))
+        let events = try await admin.keyEvents(of: property)
+        printTable(
+            ["EVENT", "COUNTING", "CUSTOM", "CAN UNMARK"],
+            events.sorted { $0.eventName < $1.eventName }.map {
+                [$0.eventName, $0.countingMethod, $0.custom ? "yes" : "no", $0.deletable ? "yes" : "no"]
+            }
+        )
+    }
+}
+
+enum AnalyticsKeyEventsSetCommand: RunnableArgumentCommand {
+    static let name = "set"
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("Make exactly these events the property's key events: mark the missing ones, unmark the rest. Prints the plan; changes GA4 only with --apply (needs the analytics.edit scope)."),
+            arg("events", as: String.self, help: "Comma-separated event names, e.g. form_submit,phone_click."),
+            flag("apply", negation: .none, help: "Make the changes. Without it, only the plan is printed."),
+            opt("property", as: String.self, help: "A GA4 property id; the profile's .analytics.property when absent."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let profile = try Profile(invocation)
+        let property = try analyticsProperty(invocation, profile)
+        let wanted = Set(
+            try invocation.require("events", as: String.self)
+                .split(separator: ",")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+        )
+        for name in wanted {
+            _ = try GoogleAnalytics.FieldName(name)
+        }
+        let admin = GoogleAnalytics.Admin(profile.client(try await profile.authorizer()))
+        let plan = GoogleAnalytics.KeyEventPlan(current: try await admin.keyEvents(of: property), wanted: wanted)
+
+        for name in plan.unchanged { print("keep      \(name)") }
+        for name in plan.mark { print("mark      \(name)") }
+        for event in plan.unmark { print("unmark    \(event.eventName)") }
+        for event in plan.locked { print("locked    \(event.eventName) (GA4 does not allow unmarking it)") }
+
+        guard try invocation.flag("apply") else {
+            print(plan.isEmpty ? "nothing to change." : "plan only; run again with --apply to change GA4.")
+            return
+        }
+        for name in plan.mark {
+            try await admin.markKeyEvent(name, on: property)
+        }
+        for event in plan.unmark {
+            try await admin.unmarkKeyEvent(event)
+        }
+        print(plan.isEmpty ? "nothing to change." : "applied: \(plan.mark.count) marked, \(plan.unmark.count) unmarked.")
     }
 }

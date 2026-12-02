@@ -132,3 +132,118 @@ struct AccountSummariesResponse: Decodable, Sendable {
     let accountSummaries: [Summary]?
     let nextPageToken: String?
 }
+
+public extension GoogleAnalytics {
+    /// An event GA4 counts as a key event (a conversion) on a property.
+    struct KeyEvent: Sendable, Hashable {
+        /// `properties/{p}/keyEvents/{id}`.
+        public let name: String
+        public let eventName: String
+        /// `once_per_event` or `once_per_session`.
+        public let countingMethod: String
+        /// False for events GA4 keeps marked itself (such as `purchase`).
+        public let deletable: Bool
+        public let custom: Bool
+
+        public init(name: String, eventName: String, countingMethod: String, deletable: Bool, custom: Bool) {
+            self.name = name
+            self.eventName = eventName
+            self.countingMethod = countingMethod
+            self.deletable = deletable
+            self.custom = custom
+        }
+    }
+
+    /// What `set` would change: events to mark and key events to unmark.
+    struct KeyEventPlan: Sendable, Hashable {
+        public let mark: [String]
+        public let unmark: [KeyEvent]
+        /// Wanted unmarked, but GA4 does not allow it.
+        public let locked: [KeyEvent]
+        public let unchanged: [String]
+
+        public var isEmpty: Bool {
+            mark.isEmpty && unmark.isEmpty
+        }
+
+        public init(current: [KeyEvent], wanted: Set<String>) {
+            let marked = Set(current.map(\.eventName))
+            mark = wanted.subtracting(marked).sorted()
+            let extra = current.filter { !wanted.contains($0.eventName) }
+            unmark = extra.filter(\.deletable).sorted { $0.eventName < $1.eventName }
+            locked = extra.filter { !$0.deletable }.sorted { $0.eventName < $1.eventName }
+            unchanged = wanted.intersection(marked).sorted()
+        }
+    }
+}
+
+public extension GoogleAnalytics.Admin {
+    func keyEvents(of property: GoogleAnalytics.PropertyName) async throws -> [GoogleAnalytics.KeyEvent] {
+        try await Google.all { token in
+            var query: [URLQueryItem] = [.init(name: "pageSize", value: "200")]
+            if let token {
+                query.append(.init(name: "pageToken", value: token))
+            }
+            let response = try await self.send(
+                Google.Request(.get, base: Self.base, path: "/\(property.raw)/keyEvents", query: query, scopes: [.analyticsReadonly]),
+                as: KeyEventsResponse.self
+            )
+            return .init(items: (response.keyEvents ?? []).compactMap { $0.keyEvent() }, nextPageToken: response.nextPageToken)
+        }
+    }
+
+    /// Marks `eventName` as a key event, counted once per event.
+    @discardableResult
+    func markKeyEvent(_ eventName: String, on property: GoogleAnalytics.PropertyName) async throws -> GoogleAnalytics.KeyEvent {
+        let body = try JSONEncoder().encode(["eventName": eventName, "countingMethod": "ONCE_PER_EVENT"])
+        let created = try await send(
+            Google.Request(.post, base: Self.base, path: "/\(property.raw)/keyEvents", body: body, scopes: [.analyticsEdit]),
+            as: KeyEventsResponse.KeyEvent.self
+        )
+        guard let event = created.keyEvent() else {
+            throw Google.Failure.invalidResponse
+        }
+        return event
+    }
+
+    func unmarkKeyEvent(_ event: GoogleAnalytics.KeyEvent) async throws {
+        guard event.name.hasPrefix("properties/"), !event.name.contains("..") else {
+            throw Google.Failure.invalidResponse
+        }
+        try await sendRaw(Google.Request(.delete, base: Self.base, path: "/\(event.name)", scopes: [.analyticsEdit]))
+    }
+}
+
+extension GoogleAnalytics.Admin {
+    func send<T: Decodable & Sendable>(_ request: Google.Request, as type: T.Type) async throws -> T {
+        try await google.send(request, as: type)
+    }
+
+    func sendRaw(_ request: Google.Request) async throws {
+        try await google.send(request)
+    }
+}
+
+struct KeyEventsResponse: Decodable, Sendable {
+    struct KeyEvent: Decodable, Sendable {
+        let name: String?
+        let eventName: String?
+        let countingMethod: String?
+        let deletable: Bool?
+        let custom: Bool?
+
+        func keyEvent() -> GoogleAnalytics.KeyEvent? {
+            guard let name, let eventName else { return nil }
+            return .init(
+                name: name,
+                eventName: eventName,
+                countingMethod: (countingMethod ?? "ONCE_PER_EVENT").lowercased(),
+                deletable: deletable ?? true,
+                custom: custom ?? false
+            )
+        }
+    }
+
+    let keyEvents: [KeyEvent]?
+    let nextPageToken: String?
+}

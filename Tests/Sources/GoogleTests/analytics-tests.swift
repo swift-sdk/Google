@@ -84,6 +84,19 @@ enum AnalyticsTests {
         try Expect.throwsError("Bad date") { _ = try GoogleAnalytics.ReportDate("last week") }
         try Expect.throwsError("Bad field") { _ = try GoogleAnalytics.FieldName("sessions; drop") }
     }
+
+    static func keyEventPlan() throws {
+        func event(_ name: String, deletable: Bool = true) -> GoogleAnalytics.KeyEvent {
+            .init(name: "properties/1/keyEvents/\(name)", eventName: name, countingMethod: "once_per_event", deletable: deletable, custom: true)
+        }
+        let current = [event("page_view"), event("form_submit"), event("scroll"), event("purchase", deletable: false)]
+        let plan = GoogleAnalytics.KeyEventPlan(current: current, wanted: ["form_submit", "phone_click"])
+        try Expect.equal(plan.mark, ["phone_click"], "Mark the missing one")
+        try Expect.equal(plan.unmark.map(\.eventName), ["page_view", "scroll"], "Unmark the rest")
+        try Expect.equal(plan.locked.map(\.eventName), ["purchase"], "Locked ones are reported, not touched")
+        try Expect.equal(plan.unchanged, ["form_submit"], "Kept")
+        try Expect.true(GoogleAnalytics.KeyEventPlan(current: [event("form_submit")], wanted: ["form_submit"]).isEmpty, "Nothing to do")
+    }
 }
 
 actor BodyLog {

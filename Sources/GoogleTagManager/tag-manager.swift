@@ -104,7 +104,7 @@ public extension GoogleTagManager {
     actor Client {
         public static let base = URL(string: "https://tagmanager.googleapis.com/tagmanager/v2")!
 
-        private let google: Google.Client
+        let google: Google.Client
 
         public init(_ google: Google.Client) {
             self.google = google

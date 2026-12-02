@@ -65,7 +65,10 @@ let package = Package(
         ),
         .target(
             name: "GoogleTagManager",
-            dependencies: ["Google"],
+            dependencies: [
+                "Google",
+                .product(name: "HTTP", package: "HTTP"),
+            ],
             path: "Sources/GoogleTagManager"
         ),
         .executableTarget(

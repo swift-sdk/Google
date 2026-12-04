@@ -16,11 +16,13 @@ enum BusinessCommand: ArgumentCommand {
             BusinessReviewsCommand.self,
             BusinessPerformanceCommand.self,
             BusinessKeywordsCommand.self,
+            BusinessProfileCommand.self,
+            BusinessPostsCommand.self,
         ]
     }
 
     static func components() throws -> [CommandComponentLowerable] {
-        [about("Google Business Profile, read-only: accounts, locations, review snapshots, performance and search keywords. Needs the `business` scope.")]
+        [about("Google Business Profile: accounts, locations, review snapshots, performance, search keywords, the profile's details, and posts (the only write: `posts create --apply`). Needs the `business` scope.")]
     }
 }
 
@@ -342,5 +344,123 @@ enum BusinessKeywordsCommand: RunnableArgumentCommand {
         }
         printTable(["KEYWORD", "IMPRESSIONS"], keywords.map { [$0.keyword, $0.value.map(String.init) ?? "<\($0.threshold ?? 0)"] })
         print("months    \(from.monthKey) to \(to.monthKey), \(keywords.count) keywords")
+    }
+}
+
+enum BusinessProfileCommand: RunnableArgumentCommand {
+    static let name = "profile"
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("What the profile says: categories, service area, services, address, phone, website, hours and description. Read only."),
+            opt("location", as: String.self, help: "accounts/{id}/locations/{id}; the profile's .business.location when absent."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let profile = try Profile(invocation)
+        let details = try await businessClient(profile).details(of: try location(invocation, profile))
+        func line(_ label: String, _ value: String?) {
+            print(label.padding(toLength: 12, withPad: " ", startingAt: 0) + (value?.isEmpty == false ? value! : "-"))
+        }
+        line("title", details.title)
+        line("status", details.openStatus)
+        line("category", details.primaryCategory.map { "\($0.name) (\($0.id))" })
+        for category in details.additionalCategories {
+            line("  also", "\(category.name) (\(category.id))")
+        }
+        line("area type", details.serviceArea?.businessType)
+        for place in details.serviceArea?.places ?? [] {
+            line("  area", place)
+        }
+        line("address", details.address.joined(separator: ", "))
+        line("phone", details.phone)
+        line("website", details.website?.absoluteString)
+        line("hours", details.hours.isEmpty ? nil : details.hours.joined(separator: "; "))
+        line("services", details.services.isEmpty ? nil : "\(details.services.count)")
+        for service in details.services {
+            line("  service", service.name + (service.structured ? " (Google's)" : "") + (service.description.map { ": \($0)" } ?? ""))
+        }
+        line("description", details.description)
+    }
+}
+
+enum BusinessPostsCommand: ArgumentCommand {
+    static let name = "posts"
+
+    static var children: [ArgumentCommandType] {
+        [BusinessPostsListCommand.self, BusinessPostsCreateCommand.self]
+    }
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [about("Posts on the profile (updates shown in Search and Maps).")]
+    }
+}
+
+enum BusinessPostsListCommand: RunnableArgumentCommand {
+    static let name = "list"
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("List the profile's posts, newest first: date, state, button and the start of the text."),
+            opt("location", as: String.self, help: "accounts/{id}/locations/{id}; the profile's .business.location when absent."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let profile = try Profile(invocation)
+        let posts = try await businessClient(profile).posts(of: try location(invocation, profile))
+            .sorted { ($0.createTime ?? "") > ($1.createTime ?? "") }
+        printTable(
+            ["CREATED", "STATE", "TYPE", "BUTTON", "TEXT"],
+            posts.map { post in
+                let text = post.summary.replacingOccurrences(of: "\n", with: " ")
+                return [String((post.createTime ?? "").prefix(10)), post.state, post.topicType, post.action ?? "", text.count > 70 ? String(text.prefix(69)) + "…" : text]
+            }
+        )
+        print("posts     \(posts.count)")
+    }
+}
+
+enum BusinessPostsCreateCommand: RunnableArgumentCommand {
+    static let name = "create"
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("Publish a post on the profile: text, optionally a button and a photo. Prints the post; --apply publishes it (public once Google has reviewed it)."),
+            opt("summary", as: String.self, arity: .required, help: "The text, at most 1500 characters."),
+            opt("action", as: String.self, help: "Button: learn-more, book, sign-up or call (call uses the profile's phone)."),
+            opt("url", as: String.self, help: "The button's https link (not for call)."),
+            opt("photo-url", as: String.self, help: "A public https image Google fetches."),
+            opt("location", as: String.self, help: "accounts/{id}/locations/{id}; the profile's .business.location when absent."),
+            flag("apply", negation: .none, help: "Publish it."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let profile = try Profile(invocation)
+        let location = try location(invocation, profile)
+        let action = try invocation.value("action", as: String.self).map { flag in
+            guard let action = GoogleBusinessProfile.NewPost.Action(flag: flag) else {
+                throw CLIFailure.invalidChoice(flag, GoogleBusinessProfile.NewPost.Action.allCases.map(\.flag))
+            }
+            return action
+        }
+        let post = try GoogleBusinessProfile.NewPost(
+            summary: try invocation.require("summary", as: String.self),
+            action: action,
+            actionURL: try invocation.value("url", as: String.self).flatMap(URL.init(string:)),
+            photoURL: try invocation.value("photo-url", as: String.self).flatMap(URL.init(string:))
+        )
+        print("location  \(location.raw)")
+        print("text      \(post.summary.replacingOccurrences(of: "\n", with: "\n          "))")
+        print("button    \(post.action.map { $0.flag + (post.actionURL.map { " -> \($0.absoluteString)" } ?? "") } ?? "-")")
+        print("photo     \(post.photoURL?.absoluteString ?? "-")")
+        guard try invocation.flag("apply") else {
+            print("plan only; run again with --apply.")
+            return
+        }
+        let created = try await businessClient(profile).create(post, on: location)
+        print("published \(created.name): \(created.state)\(created.searchURL.map { ", \($0.absoluteString)" } ?? "")")
     }
 }

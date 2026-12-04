@@ -100,6 +100,12 @@ enum GoogleTestSuite {
         Test("search-console-rows") {
             try PerformanceTests.searchConsoleRows()
         }
+        Test("business-profile-details") {
+            try ProfileTests.details()
+        }
+        Test("business-posts-and-new-post") {
+            try ProfileTests.posts()
+        }
         Test("analytics-names") {
             try AnalyticsTests.names()
         }

@@ -60,3 +60,38 @@ enum PerformanceTests {
         try Expect.throwsError("Row without counts") { _ = try GoogleSearchConsole.decodeRows(Data(#"{"rows":[{"keys":["x"]}]}"#.utf8)) }
     }
 }
+
+enum ProfileTests {
+    static func details() throws {
+        let details = try GoogleBusinessProfile.decodeDetails(Data("""
+        {"title":"Hondenmeesters","categories":{"primaryCategory":{"name":"categories/gcid:dog_trainer","displayName":"Hondentrainer"}},
+         "serviceArea":{"businessType":"CUSTOMER_LOCATION_ONLY","places":{"placeInfos":[{"placeName":"Alkmaar, Nederland"}]}},
+         "phoneNumbers":{"primaryPhone":"06 00000000"},"websiteUri":"https://example.nl/",
+         "regularHours":{"periods":[{"openDay":"MONDAY","openTime":{"hours":9},"closeTime":{"hours":21,"minutes":30}}]},
+         "serviceItems":[{"freeFormServiceItem":{"label":{"displayName":"Gedragstherapie","description":"Hulp"}}},{"structuredServiceItem":{"serviceTypeId":"job_type_id:dog_training"}}]}
+        """.utf8))
+        try Expect.equal(details.primaryCategory?.id, "gcid:dog_trainer", "Category id without prefix")
+        try Expect.equal(details.serviceArea?.places, ["Alkmaar, Nederland"], "Service area places")
+        try Expect.equal(details.hours, ["MONDAY 09:00–21:30"], "Hours, missing minutes as 0")
+        try Expect.equal(details.services.map(\.structured), [false, true], "Free-form and Google's services")
+        try Expect.equal(details.address, [], "No storefront address")
+    }
+
+    static func posts() throws {
+        let page = try GoogleBusinessProfile.decodePostPage(Data("""
+        {"localPosts":[{"name":"accounts/1/locations/2/localPosts/3","summary":"Hallo","topicType":"STANDARD","state":"LIVE","callToAction":{"actionType":"BOOK","url":"https://example.nl/"}}]}
+        """.utf8))
+        try Expect.equal(page.items.first?.action, "BOOK", "Button")
+        try Expect.equal(page.items.first?.state, "LIVE", "State")
+
+        typealias NewPost = GoogleBusinessProfile.NewPost
+        _ = try NewPost(summary: "Tekst", action: .call)
+        _ = try NewPost(summary: "Tekst", action: .book, actionURL: URL(string: "https://example.nl/"))
+        try Expect.throwsError("Empty text") { _ = try NewPost(summary: "  ") }
+        try Expect.throwsError("Too long") { _ = try NewPost(summary: String(repeating: "a", count: 1_501)) }
+        try Expect.throwsError("Book without link") { _ = try NewPost(summary: "Tekst", action: .book) }
+        try Expect.throwsError("Call with link") { _ = try NewPost(summary: "Tekst", action: .call, actionURL: URL(string: "https://example.nl/")) }
+        try Expect.throwsError("http photo") { _ = try NewPost(summary: "Tekst", photoURL: URL(string: "http://example.nl/a.jpg")) }
+        try Expect.equal(NewPost.Action(flag: "learn-more"), .learnMore, "Flag spelling")
+    }
+}

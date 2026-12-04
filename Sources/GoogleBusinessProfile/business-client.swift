@@ -3,7 +3,8 @@ import Google
 
 public extension GoogleBusinessProfile {
     /// Business Profile, read-only: accounts (Account Management v1),
-    /// locations (Business Information v1) and reviews (My Business v4).
+    /// locations (Business Information v1), reviews (My Business v4) and
+    /// performance (Business Profile Performance v1).
     actor Client {
         public static let accountsBase = URL(string: "https://mybusinessaccountmanagement.googleapis.com/v1")!
         public static let locationsBase = URL(string: "https://mybusinessbusinessinformation.googleapis.com/v1")!
@@ -12,7 +13,7 @@ public extension GoogleBusinessProfile {
         /// v4 allows at most 50 reviews per page.
         public static let reviewPageSize = 50
 
-        private let google: Google.Client
+        let google: Google.Client
 
         public init(_ google: Google.Client) {
             self.google = google

@@ -20,6 +20,7 @@ enum GoogleCommand: ArgumentCommand {
             AnalyticsCommand.self,
             TagManagerCommand.self,
             AdsCommand.self,
+            SearchConsoleCommand.self,
         ]
     }
 

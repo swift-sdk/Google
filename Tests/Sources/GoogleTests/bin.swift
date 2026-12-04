@@ -91,6 +91,15 @@ enum GoogleTestSuite {
         Test("business-listing-and-snapshot") {
             try await BusinessTests.listingAndSnapshot()
         }
+        Test("days-parse-and-resolve") {
+            try PerformanceTests.days()
+        }
+        Test("business-performance-and-keywords") {
+            try PerformanceTests.businessDailyMetrics()
+        }
+        Test("search-console-rows") {
+            try PerformanceTests.searchConsoleRows()
+        }
         Test("analytics-names") {
             try AnalyticsTests.names()
         }

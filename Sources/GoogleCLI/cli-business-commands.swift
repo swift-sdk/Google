@@ -14,11 +14,13 @@ enum BusinessCommand: ArgumentCommand {
             BusinessAccountsCommand.self,
             BusinessLocationsCommand.self,
             BusinessReviewsCommand.self,
+            BusinessPerformanceCommand.self,
+            BusinessKeywordsCommand.self,
         ]
     }
 
     static func components() throws -> [CommandComponentLowerable] {
-        [about("Google Business Profile, read-only: accounts, locations and review snapshots. Needs the `business` scope.")]
+        [about("Google Business Profile, read-only: accounts, locations, review snapshots, performance and search keywords. Needs the `business` scope.")]
     }
 }
 
@@ -266,5 +268,79 @@ struct ReviewChanges {
             }
         }
         removed = before.keys.filter { !names.contains($0) }.count
+    }
+}
+
+private func location(_ invocation: ParsedInvocation, _ profile: Profile) throws -> GoogleBusinessProfile.LocationName {
+    if let given = try invocation.value("location", as: String.self) {
+        return try GoogleBusinessProfile.LocationName(given)
+    }
+    guard let configured = profile.businessLocation else {
+        throw CLIFailure.noLocation(profile.name)
+    }
+    return configured
+}
+
+enum BusinessPerformanceCommand: RunnableArgumentCommand {
+    static let name = "performance"
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("What the profile brought in: views on Search and Maps (mobile, desktop), calls, website clicks, route requests, messages and bookings, per month, day or in total. Google keeps about 18 months and reports with a few days' delay."),
+            opt("location", as: String.self, help: "accounts/{id}/locations/{id}; the profile's .business.location when absent."),
+            opt("from", as: String.self, default: "90daysAgo", help: "YYYY-MM-DD, today, yesterday or NdaysAgo."),
+            opt("to", as: String.self, default: "yesterday", help: "YYYY-MM-DD, today, yesterday or NdaysAgo."),
+            opt("by", as: String.self, default: "month", help: "month, day or total."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let profile = try Profile(invocation)
+        let location = try location(invocation, profile)
+        let from = try Google.Day.resolve(try invocation.value("from", as: String.self) ?? "90daysAgo")
+        let to = try Google.Day.resolve(try invocation.value("to", as: String.self) ?? "yesterday")
+        let by = try invocation.value("by", as: String.self) ?? "month"
+        guard ["month", "day", "total"].contains(by) else { throw CLIFailure.invalidChoice(by, ["month", "day", "total"]) }
+
+        let metrics = GoogleBusinessProfile.DailyMetric.allCases
+        let values = try await businessClient(profile).dailyMetrics(metrics, of: location, from: from, to: to)
+        var totals: [String: [GoogleBusinessProfile.DailyMetric: Int]] = [:]
+        for value in values {
+            let key = by == "day" ? value.day.raw : by == "month" ? value.day.monthKey : "\(from)..\(to)"
+            totals[key, default: [:]][value.metric, default: 0] += value.value
+        }
+        let keys = totals.keys.sorted()
+        printTable(
+            [by.uppercased()] + metrics.map { $0.label.uppercased() },
+            keys.map { key in [key] + metrics.map { String(totals[key]?[$0] ?? 0) } }
+        )
+    }
+}
+
+enum BusinessKeywordsCommand: RunnableArgumentCommand {
+    static let name = "keywords"
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("The search terms that showed the profile on Google Search and Maps, summed over whole months, most first. Google gives small counts only as a threshold (<15)."),
+            opt("location", as: String.self, help: "accounts/{id}/locations/{id}; the profile's .business.location when absent."),
+            opt("from", as: String.self, default: "90daysAgo", help: "A day in the first month: YYYY-MM-DD, today, yesterday or NdaysAgo."),
+            opt("to", as: String.self, default: "yesterday", help: "A day in the last month."),
+            opt("limit", as: Int.self, help: "At most this many rows."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let profile = try Profile(invocation)
+        let location = try location(invocation, profile)
+        let from = try Google.Day.resolve(try invocation.value("from", as: String.self) ?? "90daysAgo")
+        let to = try Google.Day.resolve(try invocation.value("to", as: String.self) ?? "yesterday")
+        var keywords = try await businessClient(profile).searchKeywords(of: location, from: from, to: to)
+            .sorted { ($0.value ?? 0, $0.threshold ?? 0) > ($1.value ?? 0, $1.threshold ?? 0) }
+        if let limit = try invocation.value("limit", as: Int.self) {
+            keywords = Array(keywords.prefix(limit))
+        }
+        printTable(["KEYWORD", "IMPRESSIONS"], keywords.map { [$0.keyword, $0.value.map(String.init) ?? "<\($0.threshold ?? 0)"] })
+        print("months    \(from.monthKey) to \(to.monthKey), \(keywords.count) keywords")
     }
 }

@@ -10,7 +10,7 @@ let package = Package(
         .library(name: "Google", targets: ["Google"]),
         // People API: contacts and contact groups
         .library(name: "GoogleContacts", targets: ["GoogleContacts"]),
-        // Business Profile: accounts, locations, reviews and review snapshots
+        // Business Profile: accounts, locations, reviews, review snapshots and performance
         .library(name: "GoogleBusinessProfile", targets: ["GoogleBusinessProfile"]),
         // GA4: Admin (accounts, properties); Data API reports next
         .library(name: "GoogleAnalytics", targets: ["GoogleAnalytics"]),
@@ -18,6 +18,8 @@ let package = Package(
         .library(name: "GoogleTagManager", targets: ["GoogleTagManager"]),
         // Google Ads: customers, manager links, GAQL reporting
         .library(name: "GoogleAds", targets: ["GoogleAds"]),
+        // Search Console: sites and Search Analytics (read-only)
+        .library(name: "GoogleSearchConsole", targets: ["GoogleSearchConsole"]),
         .executable(name: "google", targets: ["GoogleCLI"]),
     ],
     dependencies: [
@@ -81,6 +83,11 @@ let package = Package(
             ],
             path: "Sources/GoogleAds"
         ),
+        .target(
+            name: "GoogleSearchConsole",
+            dependencies: ["Google"],
+            path: "Sources/GoogleSearchConsole"
+        ),
         .executableTarget(
             name: "GoogleCLI",
             dependencies: [
@@ -90,6 +97,7 @@ let package = Package(
                 "GoogleAnalytics",
                 "GoogleTagManager",
                 "GoogleAds",
+                "GoogleSearchConsole",
                 .product(name: "Arguments", package: "Arguments"),
                 .product(name: "Milieu", package: "Milieu"),
                 .product(name: "Readers", package: "Readers"),

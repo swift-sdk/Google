@@ -14,6 +14,8 @@ enum CLIFailure: Error, LocalizedError {
     case noProperty(String)
     case partiallyApplied(Int)
     case invalidSwitch(String)
+    case invalidChoice(String, [String])
+    case chooseSite([String])
     case tooLong(String, Int)
     case incompleteReviews(fetched: Int, total: Int)
     case unknownScope(String)
@@ -32,6 +34,12 @@ enum CLIFailure: Error, LocalizedError {
             return "'\(text)' is \(text.count) characters; Google allows \(limit)."
         case .invalidSwitch(let value):
             return "Expected on or off, got '\(value)'."
+        case .invalidChoice(let value, let choices):
+            return "Expected one of \(choices.joined(separator: ", ")), got '\(value)'."
+        case .chooseSite(let sites):
+            return sites.isEmpty
+                ? "The login sees no Search Console properties."
+                : "Pass --site; the login sees: \(sites.joined(separator: ", "))."
         case .partiallyApplied(let count):
             return "\(count) change(s) were refused by Google; the others were applied."
         case .noProperty(let profile):

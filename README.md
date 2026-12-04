@@ -15,6 +15,13 @@ Swift package for Google APIs.
   JSON plus reviewer photos under stable names, byte-identical when nothing
   changed. `google gbp reviews snapshot --out <dir>` writes one; the location
   comes from `--location` or the profile's `.business = .{ .location = … }`.
+  Performance (Business Profile Performance API): daily views on Search and
+  Maps, calls, website clicks, route requests, messages and bookings
+  (`google gbp performance`), and the search terms that showed the profile
+  (`google gbp keywords`).
+- `GoogleSearchConsole`: properties and Search Analytics (organic clicks,
+  impressions, CTR, position by query, page, date, …), read-only; scope
+  `searchconsole`. `google search-console query --dimensions date --by month`.
 - `google`: the command line, a thin layer over the same operations.
 
 Product targets depend on `Google`, never on each other.

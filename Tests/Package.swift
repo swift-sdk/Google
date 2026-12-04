@@ -23,6 +23,7 @@ let package = Package(
                 .product(name: "GoogleContacts", package: "Google"),
                 .product(name: "GoogleBusinessProfile", package: "Google"),
                 .product(name: "GoogleAnalytics", package: "Google"),
+                .product(name: "GoogleSearchConsole", package: "Google"),
                 .product(name: "Primitives", package: "Primitives"),
                 .product(name: "Testing", package: "Testing"),
             ]

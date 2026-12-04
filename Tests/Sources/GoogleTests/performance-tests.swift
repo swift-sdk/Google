@@ -93,5 +93,8 @@ enum ProfileTests {
         try Expect.throwsError("Call with link") { _ = try NewPost(summary: "Tekst", action: .call, actionURL: URL(string: "https://example.nl/")) }
         try Expect.throwsError("http photo") { _ = try NewPost(summary: "Tekst", photoURL: URL(string: "http://example.nl/a.jpg")) }
         try Expect.equal(NewPost.Action(flag: "learn-more"), .learnMore, "Flag spelling")
+
+        let categories = try GoogleBusinessProfile.decodeCategoryPage(Data(#"{"categories":[{"name":"categories/gcid:pet_trainer","displayName":"Huisdierentrainer"}]}"#.utf8))
+        try Expect.equal(categories.items.first?.id, "gcid:pet_trainer", "Category id without prefix")
     }
 }

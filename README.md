@@ -19,7 +19,7 @@ Swift package for Google APIs.
   Maps, calls, website clicks, route requests, messages and bookings
   (`google gbp performance`), and the search terms that showed the profile
   (`google gbp keywords`). The profile's details (`google gbp profile`:
-  categories, service area, services, hours) and posts (`google gbp posts list`;
+  categories, service area, services, hours), Google's category list (`google gbp categories <search>`) and posts (`google gbp posts list`;
   `posts create` prints the post and publishes only with `--apply`).
 - `GoogleSearchConsole`: properties and Search Analytics (organic clicks,
   impressions, CTR, position by query, page, date, …), read-only; scope

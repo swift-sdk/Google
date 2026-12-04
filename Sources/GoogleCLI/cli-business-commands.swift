@@ -17,6 +17,7 @@ enum BusinessCommand: ArgumentCommand {
             BusinessPerformanceCommand.self,
             BusinessKeywordsCommand.self,
             BusinessProfileCommand.self,
+            BusinessCategoriesCommand.self,
             BusinessPostsCommand.self,
         ]
     }
@@ -462,5 +463,27 @@ enum BusinessPostsCreateCommand: RunnableArgumentCommand {
         }
         let created = try await businessClient(profile).create(post, on: location)
         print("published \(created.name): \(created.state)\(created.searchURL.map { ", \($0.absoluteString)" } ?? "")")
+    }
+}
+
+enum BusinessCategoriesCommand: RunnableArgumentCommand {
+    static let name = "categories"
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("Search Google's business categories by name (what the profile editor offers), for picking a primary or additional category. Read only."),
+            arg("search", as: String.self, help: "Part of the category name, e.g. hond or gedrag."),
+            opt("region", as: String.self, default: "NL", help: "Region code."),
+            opt("language", as: String.self, default: "nl", help: "Language code."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let categories = try await businessClient(try Profile(invocation)).categories(
+            matching: try invocation.require("search", as: String.self),
+            region: try invocation.value("region", as: String.self) ?? "NL",
+            language: try invocation.value("language", as: String.self) ?? "nl"
+        )
+        printTable(["CATEGORY", "ID"], categories.map { [$0.name, $0.id] })
     }
 }

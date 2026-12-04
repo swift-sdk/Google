@@ -153,6 +153,29 @@ public extension GoogleBusinessProfile.Client {
         return try GoogleBusinessProfile.decodeDetails(data)
     }
 
+    /// Google's business categories whose name contains `search`, in the
+    /// language and region given (what the profile editor offers).
+    func categories(matching search: String, region: String = "NL", language: String = "nl") async throws -> [GoogleBusinessProfile.Details.Category] {
+        try await Google.all { token in
+            let data = try await self.google.send(
+                Google.Request(
+                    .get,
+                    base: Self.locationsBase,
+                    path: "/categories",
+                    query: [
+                        .init(name: "regionCode", value: region),
+                        .init(name: "languageCode", value: language),
+                        .init(name: "filter", value: "displayName=\(search)"),
+                        .init(name: "view", value: "BASIC"),
+                        .init(name: "pageSize", value: "100"),
+                    ] + (token.map { [URLQueryItem(name: "pageToken", value: $0)] } ?? []),
+                    scopes: [.businessManage]
+                )
+            )
+            return try GoogleBusinessProfile.decodeCategoryPage(data)
+        }
+    }
+
     func posts(of location: GoogleBusinessProfile.LocationName) async throws -> [GoogleBusinessProfile.Post] {
         try await Google.all { token in
             let data = try await self.google.send(
@@ -232,6 +255,15 @@ extension GoogleBusinessProfile {
             hours: hours,
             openStatus: body["openInfo"]?["status"]?.string
         )
+    }
+
+    @_spi(Testing) public static func decodeCategoryPage(_ data: Data) throws -> Google.Page<Details.Category> {
+        let body = try JSONDecoder().decode(Google.JSON.self, from: data)
+        let items = (body["categories"]?.array ?? []).compactMap { json -> Details.Category? in
+            guard let id = json["name"]?.string else { return nil }
+            return .init(id: id.replacingOccurrences(of: "categories/", with: ""), name: json["displayName"]?.string ?? id)
+        }
+        return .init(items: items, nextPageToken: body["nextPageToken"]?.string)
     }
 
     @_spi(Testing) public static func decodePostPage(_ data: Data) throws -> Google.Page<Post> {

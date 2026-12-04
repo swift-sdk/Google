@@ -17,6 +17,7 @@ enum BusinessCommand: ArgumentCommand {
             BusinessPerformanceCommand.self,
             BusinessKeywordsCommand.self,
             BusinessProfileCommand.self,
+            BusinessEditCommand.self,
             BusinessCategoriesCommand.self,
             BusinessPostsCommand.self,
         ]
@@ -383,6 +384,67 @@ enum BusinessProfileCommand: RunnableArgumentCommand {
             line("  service", service.name + (service.structured ? " (Google's)" : "") + (service.description.map { ": \($0)" } ?? ""))
         }
         line("description", details.description)
+        line("pending", details.pendingEdits ? "yes: edits waiting for Google's review" : "no")
+        line("owner shown", details.voiceOfMerchant.map { $0 ? "yes" : "no: the profile is held (verification)" })
+        line("google upd.", details.googleUpdated ? "yes: Google changed something we set" : "no")
+    }
+}
+
+enum BusinessEditCommand: RunnableArgumentCommand {
+    static let name = "edit"
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("Change the profile's description and services from a JSON file ({\"description\": \"…\", \"services\": [{\"predefined\": \"job_type_id:…\", \"description\": \"…\"}, {\"name\": \"…\", \"description\": \"…\"}]}; either key may be left out). The services list replaces every service. Nothing else on the profile can be changed this way: not the name, address, categories, service area or hours. Shows current and new, has Google validate the edit without saving; --apply saves it and reads the profile back."),
+            opt("file", as: String.self, arity: .required, help: "The JSON file."),
+            opt("location", as: String.self, help: "accounts/{id}/locations/{id}; the profile's .business.location when absent."),
+            flag("apply", negation: .none, help: "Save the edit."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let path = try invocation.require("file", as: String.self)
+        let edit = try JSONDecoder().decode(
+            GoogleBusinessProfile.ProfileEdit.self,
+            from: DataFileReader(URL(fileURLWithPath: (path as NSString).expandingTildeInPath)).read().data
+        )
+        let profile = try Profile(invocation)
+        let location = try location(invocation, profile)
+        let client = try await businessClient(profile)
+        let current = try await client.details(of: location)
+        guard let category = current.primaryCategory else {
+            throw CLIFailure.invalidSwitch("the profile has no primary category to file services under")
+        }
+
+        print("fields      \(edit.updateMask)")
+        if let description = edit.description {
+            print("\ndescription, now:\n\(current.description ?? "-")\n\ndescription, new (\(description.count) characters):\n\(description)")
+        }
+        if let services = edit.services {
+            print("\nservices, now:")
+            for service in current.services {
+                print("  - \(service.name)\(service.structured ? " (Google's)" : "")\(service.description.map { ": \($0)" } ?? "")")
+            }
+            print("services, new:")
+            for service in services {
+                switch service {
+                case .predefined(let id, let description):
+                    print("  + \(id) (Google's)\(description.map { ": \($0)" } ?? "")")
+                case .own(let name, let description):
+                    print("  + \(name)\(description.map { ": \($0)" } ?? "")")
+                }
+            }
+        }
+
+        try await client.update(edit, of: location, category: category.id, validateOnly: true)
+        print("\nGoogle validated the edit (nothing saved).")
+        guard try invocation.flag("apply") else {
+            print("plan only; run again with --apply.")
+            return
+        }
+        try await client.update(edit, of: location, category: category.id, validateOnly: false)
+        let after = try await client.details(of: location)
+        print("saved. pending review: \(after.pendingEdits ? "yes" : "no"); owner shown: \(after.voiceOfMerchant.map { $0 ? "yes" : "NO" } ?? "-"); address: \(after.address.isEmpty ? "none" : after.address.joined(separator: ", ")); area type: \(after.serviceArea?.businessType ?? "-")")
     }
 }
 

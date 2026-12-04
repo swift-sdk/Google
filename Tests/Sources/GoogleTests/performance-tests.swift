@@ -99,5 +99,21 @@ enum ProfileTests {
 
         let services = try GoogleBusinessProfile.decodeServiceTypes(Data(#"{"categories":[{"name":"categories/gcid:dog_trainer","serviceTypes":[{"serviceTypeId":"job_type_id:dog_training","displayName":"Hondentraining"}]}]}"#.utf8))
         try Expect.equal(services.map(\.id), ["job_type_id:dog_training"], "Service type ids")
+
+        typealias ProfileEdit = GoogleBusinessProfile.ProfileEdit
+        let edit = try JSONDecoder().decode(ProfileEdit.self, from: Data(#"{"description":" Tekst ","services":[{"predefined":"job_type_id:dog_training","description":"Op maat"},{"name":"Puppytraining"}]}"#.utf8))
+        try Expect.equal(edit.description, "Tekst", "Description trimmed")
+        try Expect.equal(edit.updateMask, "profile.description,serviceItems", "Mask from the fields present")
+        try Expect.equal(try ProfileEdit(services: []).updateMask, "serviceItems", "Services only")
+        let body = edit.requestBody(category: "gcid:dog_trainer")
+        try Expect.equal(body["serviceItems"]?.array?.count, 2, "Both services sent")
+        try Expect.equal(body["serviceItems"]?.array?[1]["freeFormServiceItem"]?["category"]?.string, "categories/gcid:dog_trainer", "Own service filed under the category")
+        try Expect.equal(body["storefrontAddress"] == nil && body["title"] == nil && body["categories"] == nil, true, "Nothing beyond description and services")
+        try Expect.throwsError("Empty edit") { _ = try ProfileEdit() }
+        try Expect.throwsError("Link in description") { _ = try ProfileEdit(description: "Zie www.example.nl") }
+        try Expect.throwsError("Too long") { _ = try ProfileEdit(description: String(repeating: "a", count: 751)) }
+        try Expect.throwsError("Duplicate service") { _ = try ProfileEdit(services: [.own(name: "Puppytraining", description: nil), .own(name: "puppytraining", description: nil)]) }
+        try Expect.throwsError("Bad predefined id") { _ = try ProfileEdit(services: [.predefined(id: "dog_training", description: nil)]) }
+        try Expect.throwsError("Both keys") { _ = try JSONDecoder().decode(ProfileEdit.self, from: Data(#"{"services":[{"predefined":"job_type_id:x","name":"y"}]}"#.utf8)) }
     }
 }

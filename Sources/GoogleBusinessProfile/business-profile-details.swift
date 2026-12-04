@@ -40,6 +40,14 @@ public extension GoogleBusinessProfile {
         public let hours: [String]
         /// `OPEN`, `CLOSED_TEMPORARILY`, `CLOSED_PERMANENTLY`.
         public let openStatus: String?
+        /// Edits Google has not yet accepted (`metadata.hasPendingEdits`).
+        public let pendingEdits: Bool
+        /// Whether the owner controls what the profile shows
+        /// (`metadata.hasVoiceOfMerchant`); false while it is held for
+        /// verification.
+        public let voiceOfMerchant: Bool?
+        /// Google changed something the owner set (`metadata.hasGoogleUpdated`).
+        public let googleUpdated: Bool
     }
 
     /// A post on the profile (My Business v4 `localPosts`).
@@ -138,7 +146,7 @@ public extension GoogleBusinessProfile.LocationName {
 }
 
 public extension GoogleBusinessProfile.Client {
-    static let detailsMask = "name,title,categories,serviceArea,storefrontAddress,phoneNumbers,websiteUri,profile,regularHours,openInfo,serviceItems"
+    static let detailsMask = "name,title,categories,serviceArea,storefrontAddress,phoneNumbers,websiteUri,profile,regularHours,openInfo,serviceItems,metadata"
 
     func details(of location: GoogleBusinessProfile.LocationName) async throws -> GoogleBusinessProfile.Details {
         let data = try await google.send(
@@ -274,7 +282,10 @@ extension GoogleBusinessProfile {
             description: body["profile"]?["description"]?.string,
             services: services,
             hours: hours,
-            openStatus: body["openInfo"]?["status"]?.string
+            openStatus: body["openInfo"]?["status"]?.string,
+            pendingEdits: body["metadata"]?["hasPendingEdits"]?.bool ?? false,
+            voiceOfMerchant: body["metadata"]?["hasVoiceOfMerchant"]?.bool,
+            googleUpdated: body["metadata"]?["hasGoogleUpdated"]?.bool ?? false
         )
     }
 

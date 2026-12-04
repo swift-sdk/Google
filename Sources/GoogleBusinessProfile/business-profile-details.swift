@@ -176,6 +176,27 @@ public extension GoogleBusinessProfile.Client {
         }
     }
 
+    /// Google's predefined services for a category (`gcid:dog_trainer`):
+    /// the structured services the profile editor offers with it.
+    func serviceTypes(of category: String, region: String = "NL", language: String = "nl") async throws -> [GoogleBusinessProfile.Details.Category] {
+        let id = category.hasPrefix("categories/") ? category : "categories/\(category)"
+        let data = try await google.send(
+            Google.Request(
+                .get,
+                base: Self.locationsBase,
+                path: "/categories:batchGet",
+                query: [
+                    .init(name: "names", value: id),
+                    .init(name: "regionCode", value: region),
+                    .init(name: "languageCode", value: language),
+                    .init(name: "view", value: "FULL"),
+                ],
+                scopes: [.businessManage]
+            )
+        )
+        return try GoogleBusinessProfile.decodeServiceTypes(data)
+    }
+
     func posts(of location: GoogleBusinessProfile.LocationName) async throws -> [GoogleBusinessProfile.Post] {
         try await Google.all { token in
             let data = try await self.google.send(
@@ -264,6 +285,18 @@ extension GoogleBusinessProfile {
             return .init(id: id.replacingOccurrences(of: "categories/", with: ""), name: json["displayName"]?.string ?? id)
         }
         return .init(items: items, nextPageToken: body["nextPageToken"]?.string)
+    }
+
+    /// Service types of the categories in a `categories:batchGet` answer, as
+    /// id (`job_type_id:dog_training`) and display name.
+    @_spi(Testing) public static func decodeServiceTypes(_ data: Data) throws -> [Details.Category] {
+        let body = try JSONDecoder().decode(Google.JSON.self, from: data)
+        return (body["categories"]?.array ?? []).flatMap { category in
+            (category["serviceTypes"]?.array ?? []).compactMap { json -> Details.Category? in
+                guard let id = json["serviceTypeId"]?.string else { return nil }
+                return .init(id: id, name: json["displayName"]?.string ?? id)
+            }
+        }
     }
 
     @_spi(Testing) public static func decodePostPage(_ data: Data) throws -> Google.Page<Post> {

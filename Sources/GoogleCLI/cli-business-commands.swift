@@ -472,18 +472,24 @@ enum BusinessCategoriesCommand: RunnableArgumentCommand {
     static func components() throws -> [CommandComponentLowerable] {
         [
             about("Search Google's business categories by name (what the profile editor offers), for picking a primary or additional category. Read only."),
-            arg("search", as: String.self, help: "Part of the category name, e.g. hond or gedrag."),
+            arg("search", as: String.self, help: "Part of the category name, e.g. hond or gedrag; with --services, a category id such as gcid:dog_trainer."),
+            flag("services", negation: .none, help: "List Google's predefined services for the category id given instead."),
             opt("region", as: String.self, default: "NL", help: "Region code."),
             opt("language", as: String.self, default: "nl", help: "Language code."),
         ] + CLIOptions.profile()
     }
 
     static func run(_ invocation: ParsedInvocation) async throws {
-        let categories = try await businessClient(try Profile(invocation)).categories(
-            matching: try invocation.require("search", as: String.self),
-            region: try invocation.value("region", as: String.self) ?? "NL",
-            language: try invocation.value("language", as: String.self) ?? "nl"
-        )
+        let client = try await businessClient(try Profile(invocation))
+        let search = try invocation.require("search", as: String.self)
+        let region = try invocation.value("region", as: String.self) ?? "NL"
+        let language = try invocation.value("language", as: String.self) ?? "nl"
+        if try invocation.flag("services") {
+            let services = try await client.serviceTypes(of: search, region: region, language: language)
+            printTable(["SERVICE", "ID"], services.map { [$0.name, $0.id] })
+            return
+        }
+        let categories = try await client.categories(matching: search, region: region, language: language)
         printTable(["CATEGORY", "ID"], categories.map { [$0.name, $0.id] })
     }
 }

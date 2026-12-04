@@ -96,5 +96,8 @@ enum ProfileTests {
 
         let categories = try GoogleBusinessProfile.decodeCategoryPage(Data(#"{"categories":[{"name":"categories/gcid:pet_trainer","displayName":"Huisdierentrainer"}]}"#.utf8))
         try Expect.equal(categories.items.first?.id, "gcid:pet_trainer", "Category id without prefix")
+
+        let services = try GoogleBusinessProfile.decodeServiceTypes(Data(#"{"categories":[{"name":"categories/gcid:dog_trainer","serviceTypes":[{"serviceTypeId":"job_type_id:dog_training","displayName":"Hondentraining"}]}]}"#.utf8))
+        try Expect.equal(services.map(\.id), ["job_type_id:dog_training"], "Service type ids")
     }
 }

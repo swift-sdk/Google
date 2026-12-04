@@ -8,7 +8,7 @@ enum AdsCommand: ArgumentCommand {
     static let name = "ads"
 
     static var children: [ArgumentCommandType] {
-        [AdsCustomersCommand.self, AdsLinkCommand.self, AdsQueryCommand.self, AdsConversionActionCommand.self, AdsCampaignCommand.self, AdsNegativeKeywordsCommand.self, AdsKeywordCommand.self, AdsNetworkCommand.self, AdsAIMaxCommand.self, AdsAssetsCommand.self, AdsResponsiveSearchAdCommand.self, AdsAdGroupCommand.self, AdsAdGroupKeywordsCommand.self, AdsAdCommand.self]
+        [AdsCustomersCommand.self, AdsLinkCommand.self, AdsQueryCommand.self, AdsConversionActionCommand.self, AdsCampaignCommand.self, AdsNegativeKeywordsCommand.self, AdsKeywordCommand.self, AdsNetworkCommand.self, AdsAIMaxCommand.self, AdsKeywordVolumeCommand.self, AdsAssetsCommand.self, AdsResponsiveSearchAdCommand.self, AdsAdGroupCommand.self, AdsAdGroupKeywordsCommand.self, AdsAdCommand.self]
     }
 
     static func components() throws -> [CommandComponentLowerable] {
@@ -491,6 +491,63 @@ enum AdsAIMaxCommand: RunnableArgumentCommand {
             in: customer
         )
         print("applied.")
+    }
+}
+
+enum AdsKeywordVolumeCommand: RunnableArgumentCommand {
+    static let name = "keyword-volume"
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("Keyword Planner's monthly Google searches per keyword: the average and each of the last twelve months, for a region (default Noord-Holland) in Dutch. Read only."),
+            opt("customer", as: String.self, arity: .required, help: "The account, e.g. 123-456-7890."),
+            opt("keywords", as: String.self, arity: .required, help: "Comma-separated keywords."),
+            opt("location", as: String.self, help: "Comma-separated geo target constant ids; default 20766 (Noord-Holland). 2528 is the Netherlands."),
+            opt("language", as: String.self, help: "Language constant id; default 1010 (Dutch)."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let customer = try GoogleAds.CustomerID(try invocation.require("customer", as: String.self))
+        let keywords = try invocation.require("keywords", as: String.self)
+            .split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+        let locations = (try invocation.value("location", as: String.self) ?? "20766")
+            .split(separator: ",").map { "geoTargetConstants/\($0.trimmingCharacters(in: .whitespaces))" }
+        let language = "languageConstants/\(try invocation.value("language", as: String.self) ?? "1010")"
+        let results = try await adsClient(invocation).keywordHistoricalMetrics(keywords, locations: locations, language: language, in: customer)
+
+        var months: [String] = []
+        var rows: [(text: String, average: String, competition: String, byMonth: [String: String])] = []
+        for result in results {
+            let metrics = result["keywordMetrics"]
+            var byMonth: [String: String] = [:]
+            for volume in metrics?["monthlySearchVolumes"]?.array ?? [] {
+                guard let year = volume["year"].map(number), let month = volume["month"]?.string else { continue }
+                let key = "\(year)-\(monthNumber(month))"
+                if !months.contains(key) { months.append(key) }
+                byMonth[key] = volume["monthlySearches"].map(number) ?? "0"
+            }
+            rows.append((result["text"]?.string ?? "?", metrics?["avgMonthlySearches"].map(number) ?? "-", metrics?["competition"]?.string?.lowercased() ?? "", byMonth))
+        }
+        months.sort()
+        printTable(["KEYWORD", "AVG", "COMPETITION"] + months, rows.map { row in [row.text, row.average, row.competition] + months.map { row.byMonth[$0] ?? "" } })
+        let missing = keywords.filter { keyword in !rows.contains { $0.text.lowercased() == keyword.lowercased() } }
+        if !missing.isEmpty {
+            print("no data   \(missing.joined(separator: ", "))")
+        }
+    }
+
+    /// The API sends int64 as strings and small numbers as numbers.
+    private static func number(_ value: Google.JSON) -> String {
+        if let text = value.string { return text }
+        if case .number(let number) = value { return String(Int(number)) }
+        return "?"
+    }
+
+    private static func monthNumber(_ name: String) -> String {
+        let names = ["JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"]
+        guard let index = names.firstIndex(of: name) else { return name }
+        return String(format: "%02d", index + 1)
     }
 }
 

@@ -224,6 +224,24 @@ public extension GoogleAds {
             _ = try await mutate("/\(customer.resourceName)/campaignCriteria:mutate", body: .object(["operations": .array(operations)]), login: customer)
         }
 
+        /// Keyword Planner's search volumes for exact keywords: the average and each of the
+        /// last twelve months, for one language and the given locations (`geoTargetConstants/20766`).
+        public func keywordHistoricalMetrics(_ keywords: [String], locations: [String], language: String, in customer: CustomerID) async throws -> [Row] {
+            guard !keywords.isEmpty else {
+                return []
+            }
+            let body: Row = .object([
+                "keywords": .array(keywords.map { .string($0) }),
+                "geoTargetConstants": .array(locations.map { .string($0) }),
+                "language": .string(language),
+                "keywordPlanNetwork": .string("GOOGLE_SEARCH"),
+                "includeAdultKeywords": .bool(false),
+            ])
+            // A read, though sent as POST.
+            let response = try await send("/\(customer.resourceName):generateKeywordHistoricalMetrics", body: body, login: customer, idempotent: true)
+            return response["results"]?.array ?? []
+        }
+
         private func mutate(_ path: String, body: Row, login: CustomerID) async throws -> Row {
             try await send(path, body: body, login: login, idempotent: false)
         }

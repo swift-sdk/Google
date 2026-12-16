@@ -49,6 +49,11 @@ public extension GoogleBusinessProfile {
             try Invariance([GoogleBusinessProfile.resourceRule(["accounts", "locations", "reviews"])]).require(raw)
             self.raw = raw
         }
+
+        /// The last segment: the review's own id.
+        public var id: String {
+            String(raw.split(separator: "/").last ?? "")
+        }
     }
 
     struct Account: Sendable, Hashable {

@@ -127,6 +127,49 @@ enum BusinessTests {
         try Expect.true(!short.isComplete, "A missing review is detected")
     }
 
+    /// Read one review, reply with PUT, remove with DELETE.
+    static func replies() async throws {
+        typealias NewReply = GoogleBusinessProfile.NewReply
+        try Expect.equal(try NewReply("  Dank je wel!\n").comment, "Dank je wel!", "Trimmed")
+        try Expect.throwsError("Empty reply") { _ = try NewReply(" \n ") }
+        try Expect.throwsError("Over 4096 bytes") { _ = try NewReply(String(repeating: "é", count: 2_049)) }
+        _ = try NewReply(String(repeating: "é", count: 2_048))
+
+        let path = "/v4/accounts/111/locations/222/reviews/r1"
+        let server = FixtureServer { request, _ in
+            switch (request.httpMethod ?? "", request.url?.path ?? "") {
+            case (_, Fixtures.tokenPath):
+                return (200, Fixtures.token(scope: business), [:])
+            case ("GET", path):
+                return (200, review("r1", time: "2025-01-01T10:00:00Z", photo: "/a/X=s120", stars: "FIVE", comment: "Top!"), [:])
+            case ("PUT", path + "/reply"):
+                try Expect.equal(Fixtures.body(request), #"{"comment":"Dank je wel!"}"#, "Reply body")
+                return (200, #"{"comment":"Dank je wel!","updateTime":"2026-12-16T10:00:00Z"}"#, [:])
+            case ("DELETE", path + "/reply"):
+                return (200, "{}", [:])
+            default:
+                return (404, #"{"error":{"status":"NOT_FOUND"}}"#, [:])
+            }
+        }
+        let client = GoogleBusinessProfile.Client(Google.Client(
+            authorizer: try Google.Authorizer(user: Fixtures.user(scopes: [business]), oauth: Google.OAuth(transport: server.transport)),
+            transport: server.transport,
+            sleep: { _ in }
+        ))
+        let name = try GoogleBusinessProfile.ReviewName("accounts/111/locations/222/reviews/r1")
+        try Expect.equal(name.id, "r1", "Review id")
+
+        let fetched = try await client.review(name)
+        try Expect.equal(fetched.comment?.original, "Top!", "One review")
+        try Expect.true(fetched.reply == nil, "No reply yet")
+
+        let posted = try await client.reply(try NewReply("Dank je wel!"), to: name)
+        try Expect.equal(posted.comment, "Dank je wel!", "Posted reply")
+        try Expect.equal(posted.updateTime, "2026-12-16T10:00:00Z", "Reply time")
+        try await client.deleteReply(of: name)
+        try Expect.equal(await server.count(path: path + "/reply"), 2, "PUT and DELETE")
+    }
+
     private static func review(_ id: String, time: String, photo: String, stars: String, comment: String, media: String = "") -> String {
         let escaped = comment.replacingOccurrences(of: "\n", with: "\\n")
         return #"{"name":"accounts/111/locations/222/reviews/\#(id)","reviewer":{"displayName":"Reviewer \#(id)","profilePhotoUrl":"https://lh3.example.com\#(photo)"},"starRating":"\#(stars)","comment":"\#(escaped)","createTime":"\#(time)","updateTime":"\#(time)"\#(media)}"#

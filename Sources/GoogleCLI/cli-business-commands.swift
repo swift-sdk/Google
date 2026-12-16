@@ -24,7 +24,7 @@ enum BusinessCommand: ArgumentCommand {
     }
 
     static func components() throws -> [CommandComponentLowerable] {
-        [about("Google Business Profile: accounts, locations, review snapshots, performance, search keywords, the profile's details, and posts (the only write: `posts create --apply`). Needs the `business` scope.")]
+        [about("Google Business Profile: accounts, locations, review snapshots, performance, search keywords, the profile's details, posts and review replies (writes only with --apply: `edit`, `posts create`, `reviews reply`). Needs the `business` scope.")]
     }
 }
 
@@ -77,11 +77,118 @@ enum BusinessReviewsCommand: ArgumentCommand {
     static let name = "reviews"
 
     static var children: [ArgumentCommandType] {
-        [BusinessReviewsSnapshotCommand.self]
+        [BusinessReviewsSnapshotCommand.self, BusinessReviewsListCommand.self, BusinessReviewsReplyCommand.self]
     }
 
     static func components() throws -> [CommandComponentLowerable] {
-        [about("A location's reviews.")]
+        [about("A location's reviews: snapshot, list, and the owner's replies (the only write: `reply --apply`).")]
+    }
+}
+
+enum BusinessReviewsListCommand: RunnableArgumentCommand {
+    static let name = "list"
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("List a location's reviews, newest first: id (for `reviews reply`), date, reviewer, stars, whether it has a reply, and the start of the text."),
+            opt("location", as: String.self, help: "accounts/{id}/locations/{id}; the profile's .business.location when absent."),
+            flag("unreplied", negation: .none, help: "Only reviews without a reply."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let profile = try Profile(invocation)
+        let listing = try await businessClient(profile).reviews(of: try location(invocation, profile))
+        let unreplied = try invocation.flag("unreplied")
+        let reviews = listing.reviews
+            .filter { !unreplied || $0.reply == nil }
+            .sorted { $0.createTime > $1.createTime }
+        printTable(
+            ["ID", "DATE", "REVIEWER", "STARS", "REPLY", "TEXT"],
+            reviews.map { review in
+                let text = (review.comment?.original ?? "").replacingOccurrences(of: "\n", with: " ")
+                return [
+                    review.name.id,
+                    String(review.createTime.prefix(10)),
+                    review.reviewer.displayName ?? "",
+                    review.rating.map(String.init) ?? "-",
+                    review.reply == nil ? "-" : "yes",
+                    text.count > 50 ? String(text.prefix(49)) + "…" : text,
+                ]
+            }
+        )
+        let replied = listing.reviews.filter { $0.reply != nil }.count
+        print("reviews   \(reviews.count) shown; \(replied) of \(listing.reviews.count) have a reply")
+    }
+}
+
+enum BusinessReviewsReplyCommand: RunnableArgumentCommand {
+    static let name = "reply"
+
+    static func components() throws -> [CommandComponentLowerable] {
+        [
+            about("Reply to a review as the owner, or remove the reply. Shows the review, its current reply and the new one; --apply posts it. A reply is public at once and Google notifies the reviewer. Replacing an existing reply needs --replace."),
+            arg("review", as: String.self, help: "The review's id from `reviews list`, or its full name accounts/{id}/locations/{id}/reviews/{id}."),
+            opt("text", as: String.self, help: "The reply."),
+            opt("file", as: String.self, help: "Read the reply from this text file instead (for several lines)."),
+            flag("delete", negation: .none, help: "Remove the review's reply."),
+            flag("replace", negation: .none, help: "Allow overwriting a reply the review already has."),
+            opt("location", as: String.self, help: "accounts/{id}/locations/{id}, for a bare review id; the profile's .business.location when absent."),
+            flag("apply", negation: .none, help: "Post (or remove) it."),
+        ] + CLIOptions.profile()
+    }
+
+    static func run(_ invocation: ParsedInvocation) async throws {
+        let profile = try Profile(invocation)
+        let given = try invocation.require("review", as: String.self)
+        let name = given.contains("/")
+            ? try GoogleBusinessProfile.ReviewName(given)
+            : try GoogleBusinessProfile.ReviewName("\(try location(invocation, profile).raw)/reviews/\(given)")
+        let delete = try invocation.flag("delete")
+        let text = try invocation.value("text", as: String.self)
+        let file = try invocation.value("file", as: String.self)
+        let reply: GoogleBusinessProfile.NewReply?
+        switch (delete, text, file) {
+        case (true, nil, nil):
+            reply = nil
+        case (false, let text?, nil):
+            reply = try GoogleBusinessProfile.NewReply(text)
+        case (false, nil, let file?):
+            let url = URL(fileURLWithPath: (file as NSString).expandingTildeInPath)
+            reply = try GoogleBusinessProfile.NewReply(try TextFileReader(url).read().text)
+        default:
+            throw CLIFailure.refused("Give exactly one of --text, --file or --delete.")
+        }
+
+        let client = try await businessClient(profile)
+        let review = try await client.review(name)
+        func block(_ label: String, _ value: String) {
+            print(label.padding(toLength: 10, withPad: " ", startingAt: 0) + value.replacingOccurrences(of: "\n", with: "\n          "))
+        }
+        block("review", name.raw)
+        block("reviewer", "\(review.reviewer.displayName ?? "-") (\(review.rating.map { "\($0)★" } ?? "no rating"), \(review.createTime.prefix(10)))")
+        block("text", review.comment?.original ?? "-")
+        block("reply now", review.reply.map { GoogleBusinessProfile.ReviewComment(parsing: $0.comment).original } ?? "-")
+        block("reply new", reply?.comment ?? "- (removed)")
+
+        if delete, review.reply == nil {
+            print("the review has no reply; nothing to remove.")
+            return
+        }
+        if !delete, review.reply != nil, !(try invocation.flag("replace")) {
+            throw CLIFailure.refused("The review already has a reply; pass --replace to overwrite it.")
+        }
+        guard try invocation.flag("apply") else {
+            print("plan only; run again with --apply.")
+            return
+        }
+        if let reply {
+            let posted = try await client.reply(reply, to: name)
+            print("posted    \(posted.updateTime ?? "")")
+        } else {
+            try await client.deleteReply(of: name)
+            print("removed")
+        }
     }
 }
 
@@ -413,7 +520,7 @@ enum BusinessEditCommand: RunnableArgumentCommand {
         let client = try await businessClient(profile)
         let current = try await client.details(of: location)
         guard let category = current.primaryCategory else {
-            throw CLIFailure.invalidSwitch("the profile has no primary category to file services under")
+            throw CLIFailure.refused("The profile has no primary category to file services under.")
         }
 
         print("fields      \(edit.updateMask)")

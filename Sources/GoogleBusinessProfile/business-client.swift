@@ -2,8 +2,8 @@ import Foundation
 import Google
 
 public extension GoogleBusinessProfile {
-    /// Business Profile, read-only: accounts (Account Management v1),
-    /// locations (Business Information v1), reviews (My Business v4) and
+    /// Business Profile: accounts (Account Management v1), locations
+    /// (Business Information v1), reviews and replies (My Business v4) and
     /// performance (Business Profile Performance v1).
     actor Client {
         public static let accountsBase = URL(string: "https://mybusinessaccountmanagement.googleapis.com/v1")!

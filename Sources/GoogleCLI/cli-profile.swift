@@ -14,6 +14,8 @@ enum CLIFailure: Error, LocalizedError {
     case noProperty(String)
     case partiallyApplied(Int)
     case invalidSwitch(String)
+    /// A plain sentence saying why the command stops.
+    case refused(String)
     case invalidChoice(String, [String])
     case chooseSite([String])
     case tooLong(String, Int)
@@ -34,6 +36,8 @@ enum CLIFailure: Error, LocalizedError {
             return "'\(text)' is \(text.count) characters; Google allows \(limit)."
         case .invalidSwitch(let value):
             return "Expected on or off, got '\(value)'."
+        case .refused(let reason):
+            return reason
         case .invalidChoice(let value, let choices):
             return "Expected one of \(choices.joined(separator: ", ")), got '\(value)'."
         case .chooseSite(let sites):

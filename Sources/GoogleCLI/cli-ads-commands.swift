@@ -681,7 +681,12 @@ enum AdsResponsiveSearchAdCreateCommand: RunnableArgumentCommand {
             let path2: String?
             let headlines: [String]
             let descriptions: [String]
+            /// Text → position it is pinned to: HEADLINE_1…3 or DESCRIPTION_1…2.
+            let pins: [String: String]?
         }
+
+        static let headlinePins: Set<String> = ["HEADLINE_1", "HEADLINE_2", "HEADLINE_3"]
+        static let descriptionPins: Set<String> = ["DESCRIPTION_1", "DESCRIPTION_2"]
 
         let campaign: String
         let customer: String
@@ -690,7 +695,7 @@ enum AdsResponsiveSearchAdCreateCommand: RunnableArgumentCommand {
 
     static func components() throws -> [CommandComponentLowerable] {
         [
-            about("Create responsive search ads from a JSON file ({campaign, customer, ads: [{adGroup, finalUrl, path1, path2, headlines, descriptions}]}; other fields are ignored). Checks Google's limits first (3-15 headlines of at most 30 characters, 2-4 descriptions of at most 90, paths of at most 15, https URL). Prints the plan; --apply creates them, enabled, beside the existing ads."),
+            about("Create responsive search ads from a JSON file ({campaign, customer, ads: [{adGroup, finalUrl, path1, path2, headlines, descriptions, pins}]}; pins is optional, text to HEADLINE_1…3 or DESCRIPTION_1…2; other fields are ignored). Checks Google's limits first (3-15 headlines of at most 30 characters, 2-4 descriptions of at most 90, paths of at most 15, https URL). Prints the plan; --apply creates them, enabled, beside the existing ads."),
             opt("file", as: String.self, arity: .required, help: "The JSON file."),
             flag("apply", negation: .none, help: "Create the ads."),
         ] + CLIOptions.profile()
@@ -707,12 +712,17 @@ enum AdsResponsiveSearchAdCreateCommand: RunnableArgumentCommand {
             for text in ad.headlines where text.count > 30 { throw CLIFailure.tooLong(text, 30) }
             for text in ad.descriptions where text.count > 90 { throw CLIFailure.tooLong(text, 90) }
             for text in [ad.path1, ad.path2].compactMap({ $0 }) where text.count > 15 { throw CLIFailure.tooLong(text, 15) }
+            for (text, field) in ad.pins ?? [:] {
+                let headline = ad.headlines.contains(text) && File.headlinePins.contains(field)
+                let description = ad.descriptions.contains(text) && File.descriptionPins.contains(field)
+                guard headline || description else { throw CLIFailure.invalidSwitch("pin \(field) for \"\(text)\" in \(ad.adGroup)") }
+            }
         }
         let ads = try await adsClient(invocation)
         var planned: [(group: String, ad: File.Ad)] = []
         for ad in file.ads {
             guard let group = try await adGroup(ad.adGroup, campaign: file.campaign, in: customer, ads: ads) else { return }
-            print("create    \(ad.adGroup) (\(group.status.lowercased())): \(ad.headlines.count) headlines, \(ad.descriptions.count) descriptions -> \(ad.finalUrl)")
+            print("create    \(ad.adGroup) (\(group.status.lowercased())): \(ad.headlines.count) headlines, \(ad.descriptions.count) descriptions, \(ad.pins?.count ?? 0) pinned -> \(ad.finalUrl)")
             planned.append((group.resource, ad))
         }
         guard try invocation.flag("apply") else {
@@ -720,9 +730,15 @@ enum AdsResponsiveSearchAdCreateCommand: RunnableArgumentCommand {
             return
         }
         let created = try await ads.create("adGroupAds", planned.map { item -> Google.JSON in
+            let pins = item.ad.pins ?? [:]
+            let asset: (String) -> Google.JSON = { text in
+                var fields: [String: Google.JSON] = ["text": .string(text)]
+                if let field = pins[text] { fields["pinnedField"] = .string(field) }
+                return .object(fields)
+            }
             var rsa: [String: Google.JSON] = [
-                "headlines": .array(item.ad.headlines.map { .object(["text": .string($0)]) }),
-                "descriptions": .array(item.ad.descriptions.map { .object(["text": .string($0)]) }),
+                "headlines": .array(item.ad.headlines.map(asset)),
+                "descriptions": .array(item.ad.descriptions.map(asset)),
             ]
             if let path1 = item.ad.path1 { rsa["path1"] = .string(path1) }
             if let path2 = item.ad.path2 { rsa["path2"] = .string(path2) }

@@ -2,33 +2,21 @@ import Foundation
 import Google
 import GoogleContacts
 import Milieu
-import Testing
-
-private enum GoogleLiveFailure: Error {
-    case failed
-}
+import TestFlows
 
 /// Read-only checks against Google with a stored profile. Opt in with
 /// GOOGLE_LIVE=1; GOOGLE_LIVE_PROFILE names the Keychain profile (default
 /// `default`).
 @main
 struct GoogleLiveMain {
-    static func main() async throws {
+    static func main() async {
         let environment = ProcessInfo.processInfo.environment
         guard environment["GOOGLE_LIVE"] == "1" else {
             print("t_google_live: skipped; set GOOGLE_LIVE=1 to run against Google.")
             return
         }
         let profile = environment["GOOGLE_LIVE_PROFILE"] ?? "default"
-        let reporter = PlainTextTestReporter(
-            output: ClosureTestTextOutput { text in
-                FileHandle.standardOutput.write(Data(text.utf8))
-            }
-        )
-        let result = await TestRunner.run(suite(profile: profile), sink: reporter)
-        if result.isFailure {
-            throw GoogleLiveFailure.failed
-        }
+        await TestFlowCLI.run(suite(profile: profile))
     }
 
     static func suite(profile: String) -> TestSuite {

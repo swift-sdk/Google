@@ -12,7 +12,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/swift-lco/Milieu.git", branch: "master"),
         .package(url: "https://github.com/swift-lco/Primitives.git", branch: "master"),
-        .package(url: "https://github.com/swift-tooling/Testing.git", branch: "master"),
+        .package(url: "https://github.com/swift-tooling/TestFlows.git", branch: "master"),
         .package(path: ".."),
     ],
     targets: [
@@ -25,7 +25,7 @@ let package = Package(
                 .product(name: "GoogleAnalytics", package: "Google"),
                 .product(name: "GoogleSearchConsole", package: "Google"),
                 .product(name: "Primitives", package: "Primitives"),
-                .product(name: "Testing", package: "Testing"),
+                .product(name: "TestFlows", package: "TestFlows"),
             ]
         ),
         .executableTarget(
@@ -34,7 +34,7 @@ let package = Package(
                 .product(name: "Google", package: "Google"),
                 .product(name: "GoogleContacts", package: "Google"),
                 .product(name: "Milieu", package: "Milieu"),
-                .product(name: "Testing", package: "Testing"),
+                .product(name: "TestFlows", package: "TestFlows"),
             ]
         ),
     ],

@@ -1,7 +1,7 @@
 import Foundation
 import Google
 import GoogleContacts
-import Testing
+import TestFlows
 
 enum ContactsTests {
     static func parse() throws {

@@ -1,7 +1,7 @@
 import Foundation
 import Google
 import GoogleBusinessProfile
-import Testing
+import TestFlows
 
 enum BusinessTests {
     static let business = "https://www.googleapis.com/auth/business.manage"

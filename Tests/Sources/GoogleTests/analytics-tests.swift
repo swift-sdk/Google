@@ -1,7 +1,7 @@
 import Foundation
 import Google
 import GoogleAnalytics
-import Testing
+import TestFlows
 
 enum AnalyticsTests {
     static let readonly = "https://www.googleapis.com/auth/analytics.readonly"

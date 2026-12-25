@@ -1,25 +1,10 @@
 import Foundation
-import Testing
-
-private enum GoogleTestingFailure: Error {
-    case failed
-}
+import TestFlows
 
 @main
 struct GoogleTestingMain {
-    static func main() async throws {
-        let reporter = PlainTextTestReporter(
-            output: ClosureTestTextOutput { text in
-                FileHandle.standardOutput.write(Data(text.utf8))
-            }
-        )
-        let result = await TestRunner.run(
-            GoogleTestSuite.suite,
-            sink: reporter
-        )
-        if result.isFailure {
-            throw GoogleTestingFailure.failed
-        }
+    static func main() async {
+        await TestFlowCLI.run(GoogleTestSuite.suite)
     }
 }
 

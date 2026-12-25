@@ -1,6 +1,6 @@
 import Foundation
 import Google
-import Testing
+import TestFlows
 
 enum CredentialTests {
     static func parse() throws {

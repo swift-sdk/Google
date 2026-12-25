@@ -2,7 +2,7 @@ import Foundation
 import Google
 @_spi(Testing) import GoogleBusinessProfile
 @_spi(Testing) import GoogleSearchConsole
-import Testing
+import TestFlows
 
 enum PerformanceTests {
     static func days() throws {

@@ -1,6 +1,6 @@
 import Foundation
 @_spi(Testing) import Google
-import Testing
+import TestFlows
 
 enum ClientTests {
     static let base = URL(string: "https://people.googleapis.com/v1")!
